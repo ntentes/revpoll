@@ -122,8 +122,12 @@ class Ledger:
         return review_from_json(found[0][0]) if found else None
 
     def reviews(self, since: str | None = None, until: str | None = None,
-                project: str | None = None) -> list[Review]:
+                project: str | None = None, after: str | None = None) -> list[Review]:
+        """Reviews completed in [since, until), optionally only those completed after `after`."""
         clauses, params = [], []
+        if after:
+            clauses.append("completed_at > ?")
+            params.append(after)
         if since:
             clauses.append("completed_at >= ?")
             params.append(since)

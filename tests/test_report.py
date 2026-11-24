@@ -280,6 +280,14 @@ class ReportCliTests(unittest.TestCase):
         self.assertEqual(tables("--since", "2026-2-01"), 2)
         self.assertEqual(tables("--until", "2026-2-01"), 0)
 
+    def test_cli_leaves_out_reviews_from_before_structured_findings(self):
+        old = dataclasses.replace(R211, uuid="old-pass", completed_at="2026-06-01T10:00:00Z")
+        self.led.upsert_review(old)
+        self.led.set_meta("scored_since", "2026-07-01T10:00:00Z")
+        data = json.loads(self.run_cli(["report", "--json"])[1])
+        self.assertEqual(sum(t["reviews"] for t in data["tables"]), 5)
+        self.assertRegex(self.run_cli(["models"])[1], r"copilot\s+gpt-5\.6-sol\s+gpt-5\.6-sol\s+5")
+
     def test_cli_models_listing(self):
         code, out, _ = self.run_cli(["models"])
         self.assertEqual(code, 0)

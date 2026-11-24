@@ -1,1 +1,150 @@
-# roborev_review_poll
+# revpoll
+
+A scoreboard for [roborev](https://roborev.io) reviewers. It records what
+Claude Code decided about each review finding, and reports which reviewer
+models produce findings that were actually worth acting on.
+
+Counting raised findings rewards noise. `revpoll` counts what survives triage.
+
+## Install
+
+Python 3.11 or later, no dependencies. roborev v0.75 or later.
+
+```sh
+python3 -m pip install --user -e .
+revpoll install-hook
+```
+
+`install-hook` adds one `PreToolUse` entry to `~/.claude/settings.json` and
+keeps a one-time backup beside it. `revpoll uninstall-hook` removes it.
+
+## How it fits your workflow
+
+1. A commit triggers whatever review roborev is configured for: one reviewer,
+   or a panel whose findings roborev merges.
+2. Claude Code triages with `/roborev-fix`, as before.
+3. Claude Code runs `revpoll record <job>` with a verdict for each finding.
+4. Claude Code closes the review. The hook allows it once every finding has a
+   final verdict; until then it blocks the close and says exactly what to run.
+5. `revpoll report` shows the scoreboard.
+
+revpoll never configures roborev. It scores whatever reviewers roborev runs.
+
+## Commands
+
+```sh
+revpoll findings 205        # the review's findings, numbered
+revpoll record 205 <<'EOF'  # one verdict per finding
+[{"finding": 1, "verdict": "fix",     "impact": "high", "reason": "bound the LIKE pattern"},
+ {"finding": 2, "verdict": "decline", "impact": "low",  "reason": "tests come with the export rewrite"},
+ {"finding": 3, "verdict": "invalid",                   "reason": "capped to one page by design"}]
+EOF
+revpoll check 205           # exit 0 when every finding has a final verdict
+revpoll report              # the scoreboard
+revpoll report --since 2026-11-01 --repo my-project --by-harness --json
+revpoll models              # reviewer models seen, and how aliases map them
+```
+
+For a panel, the job is the merged review, the one `/roborev-fix` works from.
+
+### Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| `fix` | The code changed |
+| `decline` | True, but not worth fixing now |
+| `invalid` | Wrong, stale, or an intentional choice |
+| `ask` | Undecided; the review stays open |
+
+### Impact
+
+Required for `fix` and `decline`. It answers: what would have happened if this
+had shipped unnoticed? Claude Code rates it independently of the reviewer's
+own severity.
+
+| Impact | Meaning |
+|---|---|
+| `critical` | Data loss, a security hole, or wrong results reaching users or decisions |
+| `high` | A real bug on a common path that someone would have hit |
+| `medium` | A real bug on an edge case or unusual input |
+| `low` | No wrong behaviour today: a robustness, maintainability, test or style gap |
+
+## Reading the report
+
+The report prints one table per **line-up**: the set of models that completed
+a review of the same commits. Every model in a table reviewed exactly the same
+commits, so the rows compare like with like. A single reviewer is a line-up of
+one. If a panel member fails on a commit, that review goes to the smaller
+line-up of the members that completed.
+
+| Column or line | Meaning |
+|---|---|
+| Raised | Findings the model raised |
+| Judged | Of those, findings with a final verdict |
+| Valid | (fix + decline) / judged |
+| Fix rate | fix / judged |
+| Unique valid | Valid findings only this model raised |
+| Invalid/review | Noise: invalid findings per review |
+| valid by impact | Valid findings at each impact level |
+| severity calibration | The reviewer's own label against the recorded impact: over-rated, matched, under-rated |
+| left out | Findings calibration cannot use: raised by several models, or not traceable to the reviewer's own label |
+| low sample | Fewer judged findings than `min_samples`; read the rates with care |
+
+Calibration uses each reviewer's own severity, taken from its own output,
+because roborev's merge step can change a finding's severity.
+
+The harness (roborev's `agent`: Codex, Copilot CLI and so on) is always shown.
+By default a model that moves between harnesses stays in the same table;
+`--by-harness` gives each harness and model its own.
+
+Nothing is saved as a file: the report is rebuilt from the ledger each time.
+Redirect `--json` output to keep a copy.
+
+## Settings
+
+`~/.revpoll/settings.json` (or the path in `REVPOLL_SETTINGS`):
+
+```json
+{
+  "enforce": true,
+  "min_samples": 20,
+  "model_aliases": {
+    "gpt-5.6": ["gpt-5.6-sol", "openai/gpt-5.6", {"harness": "copilot", "model": "auto"}]
+  }
+}
+```
+
+- `enforce`: set to `false` to stop the hook blocking closes.
+- `min_samples`: judged findings below which a row is marked low sample.
+- `model_aliases`: one chosen name for several spellings of the same model. A
+  string matches on any harness; an object matches on one harness only and
+  wins over a string. Aliases apply when the report is built, so changing one
+  regroups past results. `revpoll models` shows the spellings in the ledger.
+
+The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
+
+## Known gaps
+
+- Reviews closed by `roborev fix`, `roborev refine`, the roborev TUI or web
+  UI, or roborev's MCP tools do not pass through the hook. They show up in the
+  report as unjudged findings.
+- A close aimed at another roborev daemon (`--server`, `ROBOREV_DATA_DIR`) is
+  let through with a warning, not checked.
+- The hook reads the command Claude Code is about to run. A close hidden
+  inside `bash -c "..."` or a script is not seen.
+- Reviews made before roborev v0.75 have no structured findings and are not
+  scored.
+- Cost per valid finding appears only when roborev reports a cost.
+- If roborev's output changes shape, affected reviews are listed under
+  "skipped" in every report until revpoll can read them.
+
+## Development
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Tests run against sanitised roborev output in `tests/fixtures/` and need no
+roborev daemon. See `tests/fixtures/README.md` for how each was captured.
+
+Design and plan: `docs/superpowers/`.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import pathlib
 import sqlite3
 import sys
 from datetime import datetime
@@ -15,6 +16,7 @@ from .roborev import Roborev, RoborevError
 from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
+CLAUDE_SETTINGS = pathlib.Path.home() / ".claude" / "settings.json"
 
 RECORD_HELP = f"""\
 Record a verdict for each finding of a review. Reads a JSON array on stdin:
@@ -111,7 +113,7 @@ def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
         return INCOMPLETE
     skipped = _refresh(ledger, roborev, err)
     tables = report.build(
-        ledger.reviews(since=since, until=until, project=args.repo),
+        ops.scored_reviews(ledger, since=since, until=until, project=args.repo),
         ledger.latest_verdicts(),
         by_harness=args.by_harness,
         min_samples=args.settings.min_samples,
@@ -124,7 +126,7 @@ def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
 
 def _cmd_models(args, ledger, roborev, stdin, out, err) -> int:
     _refresh(ledger, roborev, err)
-    seen = report.list_models(ledger.reviews(), args.settings.model_aliases)
+    seen = report.list_models(ops.scored_reviews(ledger), args.settings.model_aliases)
     if not seen:
         print("No scored reviews yet.", file=out)
         return OK
@@ -189,6 +191,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("hook", help="Claude Code PreToolUse hook: reads the tool call on stdin")
 
+    for name, text in (("install-hook", "add the hook to Claude Code's settings"),
+                       ("uninstall-hook", "remove the hook from Claude Code's settings")):
+        installer = sub.add_parser(name, help=text)
+        installer.add_argument("--settings", dest="claude_settings", type=pathlib.Path, default=CLAUDE_SETTINGS,
+                               help="Claude Code settings file (default: ~/.claude/settings.json)")
+
     return parser
 
 
@@ -212,6 +220,16 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
 
     if args.command == "hook":
         return _run_hook(args, ledger, roborev, stdin, out, err, warning)
+    if args.command in ("install-hook", "uninstall-hook"):
+        try:
+            if args.command == "install-hook":
+                print(hook.install_hook(args.claude_settings, hook.hook_command()), file=out)
+            else:
+                print(hook.uninstall_hook(args.claude_settings), file=out)
+        except (ValueError, OSError) as exc:
+            print(f"revpoll: {exc}", file=err)
+            return INCOMPLETE
+        return OK
     if warning:
         print(f"revpoll: {warning}", file=err)
 

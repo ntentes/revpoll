@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pathlib
 import re
 import shlex
+import shutil
+import sys
+import tempfile
 from dataclasses import dataclass
 from typing import Callable
 
@@ -258,3 +263,99 @@ def run_hook(stdin, stdout, stderr, check_job: Callable[[int], CheckResult], enf
     if notes:
         stdout.write(json.dumps({"systemMessage": "; ".join(notes)}) + "\n")
     return 0
+
+
+# installing the hook into Claude Code's settings
+
+HOOK_SUFFIX = "revpoll hook"
+BACKUP_SUFFIX = ".revpoll-backup"
+
+
+def hook_command() -> str:
+    """The command Claude Code should run: this installation of revpoll, by absolute path."""
+    found = shutil.which("revpoll")
+    if found:
+        return f"{shlex.quote(os.path.abspath(found))} hook"
+    return f"{shlex.quote(sys.executable)} -m {HOOK_SUFFIX}"
+
+
+def _is_ours(hook) -> bool:
+    return isinstance(hook, dict) and str(hook.get("command", "")).strip().endswith(HOOK_SUFFIX)
+
+
+def _load_settings_file(path: pathlib.Path) -> tuple[dict, bool]:
+    """The settings as a dict, and whether the file existed. Raises ValueError if it cannot be used."""
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return {}, False
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path} is not valid JSON ({exc.msg}); left untouched") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} does not hold a JSON object; left untouched")
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
+        raise ValueError(f"{path} has a `hooks` section in a shape revpoll does not know; left untouched")
+    return data, True
+
+
+def _save_settings_file(path: pathlib.Path, data: dict, existed: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    backup = path.with_name(path.name + BACKUP_SUFFIX)
+    if existed and not backup.exists():
+        backup.write_bytes(path.read_bytes())
+    # Write beside the target and rename, so a crash never leaves half a settings file.
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as temp:
+            temp.write(json.dumps(data, indent=2) + "\n")
+        os.replace(temp_name, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temp_name)
+        raise
+
+
+def install_hook(settings_path: pathlib.Path, command: str) -> str:
+    settings_path = pathlib.Path(settings_path)
+    data, existed = _load_settings_file(settings_path)
+    entries = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    updated = False
+    for entry in entries:
+        for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
+            if _is_ours(hook):
+                hook["command"] = command
+                updated = True
+    if not updated:
+        entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": command}]})
+    _save_settings_file(settings_path, data, existed)
+    return f"revpoll hook {'updated' if updated else 'installed'} in {settings_path}"
+
+
+def uninstall_hook(settings_path: pathlib.Path) -> str:
+    settings_path = pathlib.Path(settings_path)
+    data, existed = _load_settings_file(settings_path)
+    entries = data.get("hooks", {}).get("PreToolUse", [])
+    removed = False
+    kept_entries = []
+    for entry in entries:
+        hooks = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(hooks, list) or not any(_is_ours(h) for h in hooks):
+            kept_entries.append(entry)
+            continue
+        removed = True
+        remaining = [h for h in hooks if not _is_ours(h)]
+        if remaining:
+            kept_entries.append({**entry, "hooks": remaining})
+    if not removed:
+        return f"revpoll hook is not installed in {settings_path}"
+    if kept_entries:
+        data["hooks"]["PreToolUse"] = kept_entries
+    else:
+        del data["hooks"]["PreToolUse"]
+        if not data["hooks"]:
+            del data["hooks"]
+    _save_settings_file(settings_path, data, existed)
+    return f"revpoll hook removed from {settings_path}"

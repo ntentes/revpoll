@@ -7,7 +7,7 @@ import threading
 import unittest
 
 from revpoll.ledger import Ledger
-from revpoll.ops import sync
+from revpoll.ops import scored_reviews, sync
 from revpoll.roborev import ExportPage
 
 from tests.helpers import ALL, R205, FakeRoborev, V, clone, rows
@@ -171,6 +171,26 @@ class SyncTests(LedgerCase):
         fixed = sync(self.led, FakeRoborev())
         self.assertEqual((fixed.skipped, self.led.unread()), ([], []))
         self.assertEqual(len(self.led.reviews()), 5)
+
+    def test_reviews_older_than_the_last_legacy_review_are_not_scored(self):
+        # Before roborev v0.75 a failing review has no structured findings ("legacy"), while a
+        # passing one looks like any other. Counting the old passes without the old failures
+        # would skew every per-review number, so nothing up to the newest legacy review counts.
+        old_pass = clone(rows("export_panel_sample.json")[3])
+        old_pass.update(review_id="old-pass", completed_at="2026-06-01T10:00:00Z")
+        legacy = clone(old_pass)
+        legacy.update(review_id="old-fail", completed_at="2026-07-01T10:00:00Z",
+                      document={"schema_version": 0, "legacy": {"markdown": "x", "recorded_verdict": False}})
+        page = [old_pass, legacy] + rows("export_panel_sample.json")
+        sync(self.led, FakeRoborev(pages=[ExportPage(page, "c")]))
+        self.assertEqual(self.led.get_meta("scored_since"), "2026-07-01T10:00:00Z")
+        self.assertEqual(len(self.led.reviews()), 6)  # the old pass is kept in the ledger
+        self.assertEqual(len(scored_reviews(self.led)), 5)  # but it is not scored
+        self.assertEqual(scored_reviews(self.led, project="nope"), [])
+        # an older legacy review seen later does not move the line back
+        earlier = dict(legacy, review_id="older-fail", completed_at="2026-05-01T10:00:00Z")
+        sync(self.led, FakeRoborev(pages=[ExportPage([earlier], "c2")]))
+        self.assertEqual(self.led.get_meta("scored_since"), "2026-07-01T10:00:00Z")
 
     def test_sync_boundary_is_taken_before_the_export(self):
         clock = iter(["2026-11-24T10:00:00Z", "2026-11-24T11:00:00Z"])

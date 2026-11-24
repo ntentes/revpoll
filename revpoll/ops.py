@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .ledger import Ledger, Verdict
-from .model import Finding, FormatError, Review, review_from_export
+from .model import Finding, FormatError, Review, is_legacy, review_from_export
 from .record import FINAL, parse_entries
 from .roborev import Roborev
 
@@ -36,11 +36,34 @@ def _store_row(ledger: Ledger, row: dict) -> bool:
     except FormatError as exc:
         ledger.save_unread(key, json.dumps(row), str(exc))
         return False
+    if review is None and is_legacy(row):
+        _note_legacy(ledger, row)
     # Store first: if storing fails, the saved row must still be there to retry.
     if review is not None:
         ledger.upsert_review(review)
     ledger.clear_unread(key)
     return review is not None
+
+
+SCORED_SINCE = "scored_since"
+
+
+def _note_legacy(ledger: Ledger, row: dict) -> None:
+    """Remember the newest review that predates structured findings.
+
+    Before roborev v0.75 a failing review has no structured findings, while a passing one looks
+    like any other. Scoring the old passes without the old failures would skew every per-review
+    number, so nothing completed up to the newest legacy review is scored.
+    """
+    completed = row.get("completed_at")
+    if isinstance(completed, str) and completed > (ledger.get_meta(SCORED_SINCE) or ""):
+        ledger.set_meta(SCORED_SINCE, completed)
+
+
+def scored_reviews(ledger: Ledger, since: str | None = None, until: str | None = None,
+                   project: str | None = None) -> list[Review]:
+    """The reviews the scoreboard counts: those completed after the last legacy review."""
+    return ledger.reviews(since=since, until=until, project=project, after=ledger.get_meta(SCORED_SINCE))
 
 
 def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> SyncResult:

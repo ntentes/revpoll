@@ -65,6 +65,12 @@ def fingerprint(severity: str, location: str | None, problem: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
+def is_legacy(row: dict) -> bool:
+    """A review from before roborev stored structured findings: its document is the old text only."""
+    document = row.get("document") if isinstance(row, dict) else None
+    return isinstance(document, dict) and "legacy" in document
+
+
 def _scorable(document) -> bool:
     if not isinstance(document, dict) or "legacy" in document:
         return False
