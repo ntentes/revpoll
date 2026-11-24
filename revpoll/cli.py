@@ -49,9 +49,9 @@ def _cmd_findings(args, ledger, roborev, stdin, out, err) -> int:
     # come from an equally fresh copy; if roborev cannot be reached, show nothing.
     ops.sync(ledger, roborev)
     try:
-        review = ops.resolve(args.job, ledger, roborev)
+        review = ops.resolve(args.target, ledger, roborev, refresh=False)
     except ops.NotScorable as exc:
-        print(f"review {args.job} has nothing to record ({exc})", file=out)
+        print(f"review {args.target} has nothing to record ({exc})", file=out)
         return OK
     for f in review.findings:
         print(f"{f.number:>3}  {f.severity:<8}  {f.location or '-'}  {_first_line(f.problem)}", file=out)
@@ -72,21 +72,48 @@ def _report_check(job: int, result: ops.CheckResult, out) -> int:
 
 
 def _cmd_check(args, ledger, roborev, stdin, out, err) -> int:
-    return _report_check(args.job, ops.check(args.job, ledger, roborev), out)
+    return _report_check(args.target, ops.check(args.target, ledger, roborev), out)
+
+
+def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
+    _refresh(ledger, roborev, err)
+    found = ops.pending(ledger, project=args.repo, include_open=args.all)
+    if not found:
+        print("Nothing pending: every closed review's findings have a final verdict.", file=out)
+        return OK
+    noun = "review has" if len(found) == 1 else "reviews have"
+    print(f"{len(found)} {noun} findings without a final verdict:", file=out)
+    for item in found:
+        review = item.review
+        short = review.uuid[:8]
+        target = str(item.job_id) if item.job_id is not None else f"--review {short}"
+        lineup = " + ".join(r.model for r in review.reviewers)
+        print("", file=out)
+        print(
+            f"  {short}  {review.project or '-'}  {(review.commit or '-')[:7]}  {review.completed_at[:10]}  "
+            f"{'closed' if review.closed else 'open'}  {len(item.missing)} of {len(review.findings)} "
+            f"findings unjudged  ({lineup})",
+            file=out,
+        )
+        print(f"      revpoll findings {target}", file=out)
+        print(f"      revpoll record {target} <<'EOF' ... EOF", file=out)
+    print("", file=out)
+    print("`revpoll record --help` shows the input format and the impact scale.", file=out)
+    return OK
 
 
 def _cmd_record(args, ledger, roborev, stdin, out, err) -> int:
     try:
-        result = ops.record(args.job, stdin.read(), ledger, roborev)
+        result = ops.record(args.target, stdin.read(), ledger, roborev)
     except RecordError as exc:
-        print(f"revpoll: nothing recorded for review {args.job}:", file=err)
+        print(f"revpoll: nothing recorded for review {args.target}:", file=err)
         for problem in exc.problems:
             print(f"  {problem}", file=err)
         return INCOMPLETE
     except ops.NotScorable as exc:
-        print(f"revpoll: review {args.job} cannot be recorded ({exc})", file=err)
+        print(f"revpoll: review {args.target} cannot be recorded ({exc})", file=err)
         return INCOMPLETE
-    return _report_check(args.job, result, out)
+    return _report_check(args.target, result, out)
 
 
 def _refresh(ledger, roborev, err) -> list[str]:
@@ -164,8 +191,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    def targeted(command):
+        command.add_argument("job", type=int, nargs="?", help="roborev job number of the review")
+        command.add_argument("--review", metavar="ID",
+                             help="review id from `revpoll pending` (or a unique prefix), instead of a job number")
+
     findings = sub.add_parser("findings", help="list a review's findings, numbered")
-    findings.add_argument("job", type=int, help="roborev job id of the review")
+    targeted(findings)
     findings.set_defaults(run=_cmd_findings)
 
     record = sub.add_parser(
@@ -174,12 +206,17 @@ def build_parser() -> argparse.ArgumentParser:
         description=RECORD_HELP,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    record.add_argument("job", type=int, help="roborev job id of the review")
+    targeted(record)
     record.set_defaults(run=_cmd_record)
 
     check = sub.add_parser("check", help="exit 0 when every finding has a final verdict")
-    check.add_argument("job", type=int, help="roborev job id of the review")
+    targeted(check)
     check.set_defaults(run=_cmd_check)
+
+    pend = sub.add_parser("pending", help="list closed reviews whose findings were never recorded")
+    pend.add_argument("--all", action="store_true", help="also list reviews that are still open")
+    pend.add_argument("--repo", help="only reviews of this project (roborev's project name)")
+    pend.set_defaults(run=_cmd_pending)
 
     rep = sub.add_parser("report", help="print the scoreboard, one table per line-up")
     rep.add_argument("--since", help="only reviews completed on or after this date (YYYY-MM-DD)")
@@ -219,6 +256,10 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             args = parser.parse_args(argv)
+            if args.command in ("findings", "record", "check"):
+                if (args.job is None) == (args.review is None):
+                    parser.error("give a job number or --review ID, one or the other")
+                args.target = args.job if args.job is not None else args.review
     except SystemExit as exc:  # --help, or a usage error
         if argv is not None and list(argv[:1]) == ["hook"] or (argv is None and sys.argv[1:2] == ["hook"]):
             return OK  # a hook must never fail by accident: harnesses read that as "block"
@@ -252,6 +293,9 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
     try:
         ledger = ledger or Ledger(default_ledger_path())
         return args.run(args, ledger, roborev or Roborev(), stdin, out, err)
+    except ops.BadReviewId as exc:
+        print(f"revpoll: {exc}", file=err)
+        return INCOMPLETE
     except (RoborevError, sqlite3.Error, OSError) as exc:
         print(f"revpoll: {exc}", file=err)
         return FAILED

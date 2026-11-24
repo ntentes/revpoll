@@ -1,7 +1,7 @@
 # revpoll
 
-A scoreboard for [roborev](https://roborev.io) reviewers. It records what
-Claude Code decided about each review finding, and reports which reviewer
+A scoreboard for [roborev](https://roborev.io) reviewers. It records what your
+coding agent decided about each review finding, and reports which reviewer
 models produce findings that were actually worth acting on.
 
 Counting raised findings rewards noise. `revpoll` counts what survives triage.
@@ -12,19 +12,31 @@ Python 3.11 or later, no dependencies. roborev v0.75 or later.
 
 ```sh
 python3 -m pip install --user -e .
-revpoll install-hook
+revpoll install-hook                  # Claude Code
+revpoll install-hook --agent codex    # Codex
+revpoll install-hook --agent copilot  # GitHub Copilot CLI
 ```
 
-`install-hook` adds one `PreToolUse` entry to `~/.claude/settings.json` and
-keeps a one-time backup beside it. `revpoll uninstall-hook` removes it.
+`install-hook` adds one pre-tool-use entry to that agent's hook config and
+keeps a one-time backup of any file it edits. `revpoll uninstall-hook [--agent
+NAME]` removes it. Install it for each agent you triage with.
+
+| Agent | File it edits |
+|---|---|
+| `claude-code` (default) | `~/.claude/settings.json` |
+| `codex` | `~/.codex/hooks.json`; then run `/hooks` in Codex to trust it |
+| `copilot` | `~/.copilot/hooks/revpoll.json` (a file of its own) |
+
+The commands themselves work from any agent that can run a shell. Only the
+hook is specific to a harness; without one, use `revpoll pending` to catch up.
 
 ## How it fits your workflow
 
 1. A commit triggers whatever review roborev is configured for: one reviewer,
    or a panel whose findings roborev merges.
-2. Claude Code triages with `/roborev-fix`, as before.
-3. Claude Code runs `revpoll record <job>` with a verdict for each finding.
-4. Claude Code closes the review. The hook allows it once every finding has a
+2. Your agent triages with `/roborev-fix`, as before.
+3. The agent runs `revpoll record <job>` with a verdict for each finding.
+4. The agent closes the review. The hook allows it once every finding has a
    final verdict; until then it blocks the close and says exactly what to run.
 5. `revpoll report` shows the scoreboard.
 
@@ -40,12 +52,19 @@ revpoll record 205 <<'EOF'  # one verdict per finding
  {"finding": 3, "verdict": "invalid",                   "reason": "capped to one page by design"}]
 EOF
 revpoll check 205           # exit 0 when every finding has a final verdict
+revpoll pending             # closed reviews whose findings were never recorded
 revpoll report              # the scoreboard
 revpoll report --since 2026-11-01 --repo my-project --by-harness --json
 revpoll models              # reviewer models seen, and how aliases map them
 ```
 
 For a panel, the job is the merged review, the one `/roborev-fix` works from.
+
+`revpoll pending` is the catch-up list: reviews that were closed with findings
+still unjudged, whether because no hook was installed or because the close
+came from roborev's TUI. It prints a review id for each; `findings`, `record`
+and `check` take `--review <id>` in place of a job number. `--all` also lists
+reviews that are still open.
 
 ### Verdicts
 
@@ -59,8 +78,8 @@ For a panel, the job is the merged review, the one `/roborev-fix` works from.
 ### Impact
 
 Required for `fix` and `decline`. It answers: what would have happened if this
-had shipped unnoticed? Claude Code rates it independently of the reviewer's
-own severity.
+had shipped unnoticed? The agent rates it independently of the reviewer's own
+severity.
 
 | Impact | Meaning |
 |---|---|
@@ -130,7 +149,10 @@ The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
   report as unjudged findings.
 - A close aimed at another roborev daemon (`--server`, `ROBOREV_DATA_DIR`) is
   let through with a warning, not checked.
-- The hook reads the command Claude Code is about to run. A close hidden
+- The Codex hook follows Codex's documentation and roborev's own Codex hook
+  config, but has not been run inside Codex. The Claude Code and Copilot CLI
+  hooks have been.
+- The hook reads the command the agent is about to run. A close hidden
   inside `bash -c "..."`, a `$(...)` substitution or a script is not seen. The
   hook is a reminder for a cooperative agent, not a security boundary.
 - The hook checks the ledger's copy of a review and refreshes it only when the

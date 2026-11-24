@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -110,14 +111,50 @@ class NotScorable(Exception):
     """The job is not a review revpoll scores; the message says why."""
 
 
+class BadReviewId(Exception):
+    """The review id given with --review does not pick out exactly one review."""
+
+
+MIN_REVIEW_ID = 6
 PANEL_MEMBER = "panel member"
 NO_FINDINGS = "no structured findings"
 UNREADABLE = "roborev's output for it could not be read"
 
 
-def resolve(job_id: int, ledger: Ledger, roborev: Roborev) -> Review:
-    """The review behind a roborev job id, syncing once if the ledger has not seen it."""
-    info = roborev.job_info(job_id)
+def _refuse_unread(ledger: Ledger, uuid: str) -> None:
+    # If roborev's latest copy of this review could not be read, say so: an older cached copy
+    # must not be judged in its place, and "no findings" would hide the real reason.
+    for unread_uuid, _, reason in ledger.unread():
+        if unread_uuid == uuid:
+            raise NotScorable(f"{UNREADABLE}: {reason}")
+
+
+def _resolve_review_id(text: str, ledger: Ledger, roborev: Roborev, refresh: bool) -> Review:
+    prefix = text.strip().lower()
+    if len(prefix) < MIN_REVIEW_ID or not re.fullmatch(r"[0-9a-f-]+", prefix):
+        raise BadReviewId(
+            f"a review id needs at least {MIN_REVIEW_ID} characters of the id `revpoll pending` prints"
+        )
+    if refresh:
+        sync(ledger, roborev)
+    matches = ledger.find_reviews(prefix)
+    if not matches:
+        raise BadReviewId(f"no review in the ledger has an id starting with {prefix}")
+    if len(matches) > 1:
+        raise BadReviewId(f"more than one review has an id starting with {prefix}; give more of it")
+    _refuse_unread(ledger, matches[0].uuid)
+    return matches[0]
+
+
+def resolve(target: int | str, ledger: Ledger, roborev: Roborev, refresh: bool = True) -> Review:
+    """The review behind a roborev job number, or behind a review id (or unique prefix of one).
+
+    A job number is looked up in roborev and the ledger is synced once if it has not seen the
+    review. A review id is looked up in the ledger, which is refreshed first unless told not to.
+    """
+    if isinstance(target, str):
+        return _resolve_review_id(target, ledger, roborev, refresh)
+    info = roborev.job_info(target)
     if info.panel_role == "member":
         # A member's findings are triaged through the merged review, never on their own.
         raise NotScorable(PANEL_MEMBER)
@@ -125,11 +162,7 @@ def resolve(job_id: int, ledger: Ledger, roborev: Roborev) -> Review:
     if review is None:
         sync(ledger, roborev)
         review = ledger.get_review(info.uuid)
-    # If roborev's latest copy of this review could not be read, say so: an older cached copy
-    # must not be judged in its place, and "no findings" would hide the real reason.
-    for uuid, _, reason in ledger.unread():
-        if uuid == info.uuid:
-            raise NotScorable(f"{UNREADABLE}: {reason}")
+    _refuse_unread(ledger, info.uuid)
     if review is None:
         raise NotScorable(NO_FINDINGS)
     return review
@@ -157,9 +190,9 @@ def _status(review: Review, ledger: Ledger) -> CheckResult:
     )
 
 
-def check(job_id: int, ledger: Ledger, roborev: Roborev) -> CheckResult:
+def check(target: int | str, ledger: Ledger, roborev: Roborev) -> CheckResult:
     try:
-        review = resolve(job_id, ledger, roborev)
+        review = resolve(target, ledger, roborev)
     except NotScorable as exc:
         return CheckResult(status="skip", missing=(), total=0, note=str(exc))
     return _status(review, ledger)
@@ -191,11 +224,12 @@ def _snapshot(review: Review, finding: Finding) -> str:
     )
 
 
-def record(job_id: int, text: str, ledger: Ledger, roborev: Roborev,
+def record(target: int | str, text: str, ledger: Ledger, roborev: Roborev,
            now: Callable[[], str] = utc_now) -> CheckResult:
     """Store the agent's verdicts for a review. Nothing is written unless every entry is valid."""
     sync(ledger, roborev)
-    review = resolve(job_id, ledger, roborev)
+    review = resolve(target, ledger, roborev, refresh=False)
+    job_id = target if isinstance(target, int) else None
     entries = parse_entries(text, len(review.findings))
     recorded_at = now()
     by_number = {f.number: f for f in review.findings}
@@ -215,3 +249,27 @@ def record(job_id: int, text: str, ledger: Ledger, roborev: Roborev,
     snapshots = {e.finding: _snapshot(review, by_number[e.finding]) for e in entries}
     ledger.add_verdicts(verdicts, snapshots)
     return _status(review, ledger)
+
+
+@dataclass(frozen=True)
+class Pending:
+    review: Review
+    missing: tuple[int, ...]
+    job_id: int | None  # known only if something was recorded against the review by job number
+
+
+def pending(ledger: Ledger, project: str | None = None, include_open: bool = False) -> list[Pending]:
+    """Scored reviews with findings that still lack a final verdict, newest first.
+
+    By default only closed reviews: those are the ones that got past triage unrecorded.
+    """
+    job_ids = {uuid: v.job_id for (uuid, _), v in ledger.latest_verdicts().items() if v.job_id is not None}
+    found = []
+    for review in scored_reviews(ledger, project=project):
+        if not review.findings or not (review.closed or include_open):
+            continue
+        status = _status(review, ledger)
+        if status.missing:
+            found.append(Pending(review=review, missing=status.missing, job_id=job_ids.get(review.uuid)))
+    found.sort(key=lambda p: (p.review.completed_at, p.review.uuid), reverse=True)
+    return found

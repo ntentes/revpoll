@@ -141,6 +141,13 @@ class Ledger:
         found = self._read(f"SELECT data FROM reviews{where} ORDER BY completed_at, uuid", tuple(params))
         return [review_from_json(data) for (data,) in found]
 
+    def find_reviews(self, id_prefix: str) -> list[Review]:
+        """Reviews whose id starts with the given text."""
+        found = self._read(
+            "SELECT data FROM reviews WHERE substr(uuid, 1, ?) = ? ORDER BY uuid", (len(id_prefix), id_prefix)
+        )
+        return [review_from_json(data) for (data,) in found]
+
     # verdicts
 
     def add_verdicts(self, verdicts: list[Verdict], snapshots: dict[int, str]) -> None:

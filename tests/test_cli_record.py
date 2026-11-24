@@ -9,7 +9,7 @@ from revpoll.cli import main
 from revpoll.ledger import Ledger
 from revpoll.roborev import JobInfo, RoborevError
 
-from tests.helpers import ALL, MEMBER_UUID, R205, FailingRoborev, FakeRoborev, rows
+from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, FailingRoborev, FakeRoborev, rows
 
 JOBS = {
     205: JobInfo(205, R205.uuid, "synthesis"),
@@ -147,6 +147,68 @@ class RecordCliTests(CliCase):
         self.assertEqual(code, 0)
         for word in ("critical", "high", "medium", "low", "what would have happened"):
             self.assertIn(word, out)
+
+
+class ReviewIdTests(CliCase):
+    """`--review <id>` stands in for a job number: roborev's export knows reviews by id only."""
+
+    def test_check_and_record_by_review_id_prefix(self):
+        prefix = R205.uuid[:8]
+        code, out, _ = self.run_cli(["check", "--review", prefix])
+        self.assertEqual(code, 1)
+        self.assertIn("still missing: 1, 2, 3, 4, 5, 6, 7", out)
+        self.assertEqual(self.run_cli(["record", "--review", prefix], stdin=ALL_SEVEN)[0], 0)
+        self.assertEqual(self.run_cli(["check", "--review", R205.uuid])[0], 0)
+        self.assertIsNone(self.led.latest_verdicts(R205.uuid)[(R205.uuid, 1)].job_id)
+        self.assertEqual(len(self.run_cli(["findings", "--review", prefix])[1].splitlines()), 7)
+
+    def test_unknown_short_or_ambiguous_ids_are_refused(self):
+        for bad, needle in (("ffffffff", "no review"), ("27", "at least 6"), ("", "at least 6")):
+            code, _, err = self.run_cli(["record", "--review", bad], stdin=ALL_SEVEN)
+            self.assertEqual(code, 1, bad)
+            self.assertIn(needle, err)
+        twin = dataclasses.replace(R202, uuid=R205.uuid[:8] + "-0000-0000-0000-000000000000")
+        self.led.upsert_review(twin)
+        code, _, err = self.run_cli(["record", "--review", R205.uuid[:8]], stdin=ALL_SEVEN)
+        self.assertEqual(code, 1)
+        self.assertIn("more than one", err)
+        self.assertEqual(self.led.latest_verdicts(), {})
+
+    def test_job_and_review_are_alternatives(self):
+        self.assertEqual(self.run_cli(["check"])[0], 2)
+        self.assertEqual(self.run_cli(["check", "205", "--review", R205.uuid[:8]])[0], 2)
+
+
+class PendingTests(CliCase):
+    def test_lists_closed_reviews_with_unjudged_findings_newest_first(self):
+        code, out, _ = self.run_cli(["pending"])
+        self.assertEqual(code, 0)
+        for review, count in ((R202, 6), (R205, 7), (R214, 1)):
+            self.assertRegex(out, rf"{review.uuid[:8]}.*\b{count} of {count}\b")
+        self.assertNotIn(R208.uuid[:8], out)  # no findings, nothing to judge
+        self.assertLess(out.index(R214.uuid[:8]), out.index(R202.uuid[:8]))  # newest first
+        self.assertIn(f"revpoll record --review {R214.uuid[:8]}", out)
+
+    def test_judged_reviews_drop_off_and_partial_ones_show_what_is_left(self):
+        self.run_cli(["record", "205"], stdin=ALL_SEVEN)
+        self.run_cli(["record", "--review", R202.uuid[:8]],
+                     stdin='[{"finding": 1, "verdict": "invalid", "reason": "r"}]')
+        out = self.run_cli(["pending"])[1]
+        self.assertNotIn(R205.uuid[:8], out)
+        self.assertRegex(out, rf"{R202.uuid[:8]}.*\b5 of 6\b")
+
+    def test_open_reviews_are_listed_only_with_all(self):
+        self.led.upsert_review(dataclasses.replace(R214, closed=False))
+        self.assertNotIn(R214.uuid[:8], self.run_cli(["pending"])[1])
+        out = self.run_cli(["pending", "--all"])[1]
+        self.assertRegex(out, rf"{R214.uuid[:8]}.*open")
+
+    def test_repo_filter_and_nothing_pending(self):
+        self.assertIn("Nothing pending", self.run_cli(["pending", "--repo", "elsewhere"])[1])
+
+    def test_known_job_number_is_shown(self):
+        self.run_cli(["record", "205"], stdin='[{"finding": 1, "verdict": "invalid", "reason": "r"}]')
+        self.assertIn("revpoll record 205", self.run_cli(["pending"])[1])
 
 
 if __name__ == "__main__":
