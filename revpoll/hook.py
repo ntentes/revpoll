@@ -1,0 +1,260 @@
+"""The Claude Code PreToolUse hook: block closing a roborev review until its findings are recorded."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+from dataclasses import dataclass
+from typing import Callable
+
+from .ops import PANEL_MEMBER, CheckResult
+from .record import IMPACT_HELP
+
+CLOSE_VERBS = ("close", "address", "resolve")
+ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# Longest first, so ">>" is not read as ">" twice.
+REDIRECTS = ("&>>", "<<<", "<<-", "&>", ">>", "<<", ">&", "<&", ">|", "<>", ">", "<")
+SEPARATOR_CHARS = set("();<>|&")
+OTHER_DAEMON = "it belongs to another roborev daemon"
+
+
+@dataclass(frozen=True)
+class Close:
+    job_id: int
+    other_daemon: bool  # the command selected a daemon with --server or ROBOREV_DATA_DIR=
+
+
+@dataclass(frozen=True)
+class Decision:
+    block: bool
+    message: str  # block text for the agent, or a one-line warning, or ""
+
+
+def _drop_heredoc_bodies(command: str) -> str:
+    """Remove the text of here-documents: it is data, not commands."""
+    kept: list[str] = []
+    pending: list[tuple[str, bool]] = []  # (delimiter, strip leading tabs)
+    for line in command.split("\n"):
+        if pending:
+            delimiter, strip_tabs = pending[0]
+            candidate = line.lstrip("\t") if strip_tabs else line
+            if candidate == delimiter:
+                pending.pop(0)
+            continue
+        kept.append(line)
+        pending = [(m.group(3), m.group(1) == "-") for m in HEREDOC.finditer(line)]
+    return "\n".join(kept)
+
+
+def _skip_word(text: str, i: int) -> int:
+    """Index just past the shell word starting at i (quotes honoured)."""
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c in " \t\n;|&<>()":
+            break
+        if c == "\\" and i + 1 < n:
+            i += 2
+        elif c in "'\"":
+            end = text.find(c, i + 1)
+            i = n if end == -1 else end + 1
+        else:
+            i += 1
+    return i
+
+
+def _normalise(command: str) -> str:
+    """Rewrite a command so that shlex can split it into simple commands.
+
+    Outside quotes: redirections are removed, comments are removed, line continuations are
+    joined, and newlines become `;`. shlex cannot do the redirection step itself: it drops the
+    spacing that tells a file descriptor (`2>out`) from an argument (`205 > out`).
+    """
+    out: list[str] = []
+    i, n = 0, len(command)
+    quote = ""
+    while i < n:
+        c = command[i]
+        if quote:
+            out.append(c)
+            if c == "\\" and quote == '"' and i + 1 < n:
+                out.append(command[i + 1])
+                i += 1
+            elif c == quote:
+                quote = ""
+            i += 1
+            continue
+        if c in "'\"":
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            if command[i + 1] == "\n":  # line continuation
+                i += 2
+                continue
+            out.append(command[i : i + 2])
+            i += 2
+            continue
+        if c == "\n":
+            out.append(" ; ")
+            i += 1
+            continue
+        if c == "#" and (not out or out[-1][-1] in " \t;|&("):
+            end = command.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        operator = next((op for op in REDIRECTS if command.startswith(op, i)), None)
+        if operator and not (operator in ("<", ">") and command.startswith("(", i + 1)):
+            # A run of digits written directly against the operator is its file descriptor.
+            digits = 0
+            while digits < len(out) and out[-1 - digits].isdigit() and len(out[-1 - digits]) == 1:
+                digits += 1
+            before = out[-1 - digits] if digits < len(out) else " "
+            if digits and before[-1] in " \t;|&(":
+                del out[len(out) - digits :]
+            i += len(operator)
+            while i < n and command[i] in " \t":
+                i += 1
+            if i < n and command[i] == "&":  # the "&1" of ">&1" when written apart
+                i += 1
+            i = _skip_word(command, i)
+            out.append(" ")
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def _simple_commands(command: str) -> list[list[str]]:
+    lexer = shlex.shlex(_normalise(_drop_heredoc_bodies(command)), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    commands: list[list[str]] = [[]]
+    for token in lexer:
+        if token and set(token) <= SEPARATOR_CHARS:
+            commands.append([])
+        else:
+            commands[-1].append(token)
+    return [c for c in commands if c]
+
+
+def _close_in(words: list[str]) -> Close | None:
+    other_daemon = False
+    while words and ASSIGNMENT.match(words[0]):
+        if words[0].startswith("ROBOREV_DATA_DIR="):
+            other_daemon = True
+        words = words[1:]
+    if not words or os.path.basename(words[0]) != "roborev":
+        return None
+
+    positional: list[str] = []
+    reopen = False
+    args = iter(words[1:])
+    for word in args:
+        if word == "--server":
+            other_daemon = True
+            next(args, None)
+        elif word.startswith("--server="):
+            other_daemon = True
+        elif word == "--reopen":
+            reopen = True
+        elif word.startswith("-"):
+            continue
+        else:
+            positional.append(word)
+
+    if positional[:1] == ["job"]:
+        positional = positional[1:]
+    if len(positional) < 2 or positional[0] not in CLOSE_VERBS or reopen:
+        return None
+    job = positional[1]
+    if not (job.isascii() and job.isdigit()):
+        return None
+    return Close(job_id=int(job), other_daemon=other_daemon)
+
+
+def find_closes(command: str) -> list[Close]:
+    """Every `roborev close|address|resolve <job>` the shell would run. Nothing on a parse error."""
+    try:
+        commands = _simple_commands(command)
+    except ValueError:
+        return []
+    return [close for close in map(_close_in, commands) if close is not None]
+
+
+def _block_text(job_id: int, result: CheckResult) -> str:
+    numbers = ", ".join(str(n) for n in result.missing)
+    subject = f"finding {numbers} has" if len(result.missing) == 1 else f"findings {numbers} have"
+    lines = [f"revpoll: review {job_id} cannot be closed yet: {subject} no final verdict."]
+    if result.note:
+        lines.append(f"({result.note}.)")
+    lines += [
+        "Record them, then close again:",
+        "",
+        f"  revpoll record {job_id} <<'EOF'",
+        '  [{"finding": N, "verdict": "fix|decline|invalid", "impact": "critical|high|medium|low", '
+        '"reason": "one line"}]',
+        "  EOF",
+        "",
+        "Verdicts: fix (the code changed), decline (true, not worth fixing now), invalid (wrong, stale "
+        'or intentional). "ask" keeps the review open.',
+        "Impact is for fix and decline only; omit it for invalid.",
+        IMPACT_HELP,
+        f"Rate impact yourself; do not copy the reviewer's severity. `revpoll findings {job_id}` lists "
+        "the numbered findings.",
+    ]
+    return "\n".join(lines)
+
+
+def _one_line(text: str) -> str:
+    return " ".join(str(text).split())
+
+
+def decide(payload, check_job: Callable[[int], CheckResult], enforce: bool = True) -> Decision:
+    """Whether to block this tool call. Anything unexpected lets the call through with a warning."""
+    if not isinstance(payload, dict) or payload.get("tool_name") != "Bash" or not enforce:
+        return Decision(False, "")
+    try:
+        tool_input = payload.get("tool_input")
+        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+        if not isinstance(command, str):
+            return Decision(False, "")
+
+        blocks: list[str] = []
+        warnings: list[str] = []
+        for close in find_closes(command):
+            if close.other_daemon:
+                # Job ids are per daemon: checking ours would judge an unrelated review.
+                warnings.append(f"revpoll: review {close.job_id} not checked ({OTHER_DAEMON})")
+                continue
+            result = check_job(close.job_id)
+            if result.status == "missing":
+                blocks.append(_block_text(close.job_id, result))
+            elif result.status == "skip" and result.note != PANEL_MEMBER:
+                warnings.append(f"revpoll: review {close.job_id} not checked ({result.note})")
+        if blocks:
+            return Decision(True, "\n\n".join(blocks))
+        return Decision(False, _one_line("; ".join(warnings)))
+    except Exception as exc:  # noqa: BLE001 - a broken scoreboard must never block the user's work
+        return Decision(False, f"revpoll: check skipped ({_one_line(exc)})")
+
+
+def run_hook(stdin, stdout, stderr, check_job: Callable[[int], CheckResult], enforce: bool,
+             warning: str | None = None) -> int:
+    """Read a PreToolUse payload. Exit code 2 blocks the call and gives stderr to the agent."""
+    try:
+        payload = json.loads(stdin.read())
+    except (json.JSONDecodeError, OSError):
+        payload = None
+    decision = decide(payload, check_job, enforce)
+    if decision.block:
+        stderr.write(decision.message + "\n")
+        return 2
+    notes = [n for n in (f"revpoll: {warning}" if warning else "", decision.message) if n]
+    if notes:
+        stdout.write(json.dumps({"systemMessage": "; ".join(notes)}) + "\n")
+    return 0

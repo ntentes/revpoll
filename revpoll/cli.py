@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from datetime import datetime
 
-from . import ops, report
+from . import hook, ops, report
 from .ledger import Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
 from .roborev import Roborev, RoborevError
@@ -134,6 +134,21 @@ def _cmd_models(args, ledger, roborev, stdin, out, err) -> int:
     return OK
 
 
+def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
+    """The PreToolUse hook. The ledger is opened only when a close command is being checked,
+    and any failure to open it is the hook's to report: it must let the close through."""
+
+    def check_job(job_id: int) -> ops.CheckResult:
+        opened = ledger or Ledger(default_ledger_path())
+        try:
+            return ops.check(job_id, opened, roborev or Roborev())
+        finally:
+            if ledger is None:
+                opened.close()
+
+    return hook.run_hook(stdin, out, err, check_job, args.settings.enforce, warning=warning)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="revpoll",
@@ -170,6 +185,8 @@ def build_parser() -> argparse.ArgumentParser:
     models = sub.add_parser("models", help="list reviewer models seen and how aliases map them")
     models.set_defaults(run=_cmd_models)
 
+    sub.add_parser("hook", help="Claude Code PreToolUse hook: reads the tool call on stdin")
+
     return parser
 
 
@@ -186,11 +203,15 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
     except SystemExit as exc:  # --help, or a usage error
         return exc.code if isinstance(exc.code, int) else INCOMPLETE
 
+    warning = None
     if settings is None:
         settings, warning = load_settings()
-        if warning:
-            print(f"revpoll: {warning}", file=err)
     args.settings = settings
+
+    if args.command == "hook":
+        return _run_hook(args, ledger, roborev, stdin, out, err, warning)
+    if warning:
+        print(f"revpoll: {warning}", file=err)
 
     owns_ledger = ledger is None
     try:

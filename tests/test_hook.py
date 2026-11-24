@@ -1,0 +1,225 @@
+import io
+import json
+import os
+import pathlib
+import tempfile
+import unittest
+from unittest import mock
+
+from revpoll.cli import main
+from revpoll.hook import Close, Decision, decide, find_closes, run_hook
+from revpoll.ledger import Ledger
+from revpoll.ops import CheckResult
+from revpoll.roborev import JobInfo
+from revpoll.settings import Settings
+
+from tests.helpers import R205, FakeRoborev, V
+
+
+def ids(cmd):
+    return [c.job_id for c in find_closes(cmd)]
+
+
+def bash(cmd):
+    return {"tool_name": "Bash", "tool_input": {"command": cmd}}
+
+
+def run_with_raw(text, result=None, enforce=True, warning=None):
+    out, err = io.StringIO(), io.StringIO()
+    code = run_hook(io.StringIO(text), out, err, lambda job: result, enforce, warning=warning)
+    return code, out.getvalue(), err.getvalue()
+
+
+def run_with(payload, result, **kwargs):
+    return run_with_raw(json.dumps(payload), result, **kwargs)
+
+
+class FindClosesTests(unittest.TestCase):
+    def test_close_forms(self):
+        for cmd, expected in [
+            ("roborev close 205", [205]),
+            ("roborev address 205", [205]),
+            ("roborev resolve 205", [205]),
+            ("roborev job close 205", [205]),
+            ("roborev job address 205", [205]),
+            ("roborev job resolve 205", [205]),
+            ("/usr/local/bin/roborev close 205", [205]),
+            ("ROBOREV_COLOR_MODE=never roborev close 205", [205]),
+            ("roborev -v close 205", [205]),
+            ("cd repo && roborev comment --job 205 -m 'done' && roborev close 205", [205]),
+            ("roborev close 205; roborev job close 206", [205, 206]),
+            ("roborev job close 205 2>&1", [205]),
+            ("roborev close 205 > /tmp/out", [205]),
+            ("roborev close 205 >/tmp/out", [205]),
+            ("roborev close 205 2>/dev/null", [205]),
+            ("roborev close 205 > /tmp/out 2>&1 | tail -1", [205]),
+            ("roborev close 2>&1 205", [205]),
+            ("roborev close 205 > 'my file.txt'", [205]),
+            ("roborev close 205 # then 206", [205]),
+            ("roborev close 205 \\\n  2>&1", [205]),
+            ("(roborev close 205)", [205]),
+            ("roborev close 205>/tmp/out", []),  # the shell reads 205 as a file descriptor here
+            ("roborev close 205 206", [205]),
+            ("roborev close --reopen 205", []),
+            ("roborev close 205 --reopen", []),
+            ("roborev show --job 205 --json", []),
+            ("roborev job show 205", []),
+            ("git commit -m 'roborev close 205'", []),
+            ("echo roborev close 205", []),
+            ("echo 'a > b' && roborev close 205", [205]),
+            ("roborev close", []),
+            ("roborev close abc", []),
+            ("", []),
+        ]:
+            self.assertEqual(ids(cmd), expected, cmd)
+
+    def test_other_daemon_is_flagged(self):
+        self.assertEqual(find_closes("roborev close 205"), [Close(205, False)])
+        self.assertEqual(find_closes("roborev --server 127.0.0.1:7999 close 205"), [Close(205, True)])
+        self.assertEqual(find_closes("roborev close 205 --server unix:///tmp/r.sock"), [Close(205, True)])
+        self.assertEqual(find_closes("roborev --server=127.0.0.1:7999 close 205"), [Close(205, True)])
+        self.assertEqual(find_closes("ROBOREV_DATA_DIR=/tmp/r roborev close 205"), [Close(205, True)])
+
+    def test_mentions_in_quotes_and_heredocs_are_ignored(self):  # Review Focus 1
+        cmd = (
+            "roborev comment --commenter roborev-fix --job 205 -m \"$(cat <<'ROBOREV_COMMENT'\n"
+            "- high orders.py: Fix: will roborev close 205 after tests\n"
+            "ROBOREV_COMMENT\n)\""
+        )
+        self.assertEqual(ids(cmd), [])
+        self.assertEqual(ids(cmd + "\nroborev close 205"), [205])
+        plain = "cat <<EOF > notes.txt\nroborev close 99\nEOF\nroborev close 205"
+        self.assertEqual(ids(plain), [205])
+
+    def test_unparsable_command_finds_nothing(self):
+        self.assertEqual(ids("roborev close 205 'unterminated"), [])
+
+
+class DecideTests(unittest.TestCase):
+    def test_blocks_with_instructions(self):
+        d = decide(bash("roborev close 205"), lambda j: CheckResult("missing", (2, 5), 7, ""))
+        self.assertTrue(d.block)
+        for needle in (
+            "review 205",
+            "findings 2, 5",
+            "revpoll record 205 <<'EOF'",
+            "revpoll findings 205",
+            "critical",
+            "what would have happened",
+            "do not copy the reviewer's severity",
+        ):
+            self.assertIn(needle, d.message)
+
+    def test_block_names_every_incomplete_review(self):
+        results = {205: CheckResult("missing", (1,), 7, ""), 206: CheckResult("complete", (), 2, ""),
+                   207: CheckResult("missing", (3, 4), 4, "finding 3 changed since it was recorded")}
+        d = decide(bash("roborev close 205; roborev close 206; roborev close 207"), results.__getitem__)
+        self.assertTrue(d.block)
+        self.assertIn("review 205", d.message)
+        self.assertIn("finding 1 has", d.message)
+        self.assertNotIn("review 206", d.message)
+        self.assertIn("finding 3 changed since it was recorded", d.message)
+
+    def test_complete_and_panel_member_are_allowed_quietly(self):
+        for result in (CheckResult("complete", (), 7, ""), CheckResult("skip", (), 0, "panel member")):
+            self.assertEqual(decide(bash("roborev close 205"), lambda j: result), Decision(False, ""))
+
+    def test_unscorable_review_is_allowed_with_a_warning(self):
+        d = decide(bash("roborev close 205"), lambda j: CheckResult("skip", (), 0, "no structured findings"))
+        self.assertFalse(d.block)
+        self.assertEqual(d.message, "revpoll: review 205 not checked (no structured findings)")
+
+    def test_other_daemon_is_allowed_with_a_warning_and_never_checked(self):
+        never = lambda j: self.fail("check must not run")  # noqa: E731
+        d = decide(bash("roborev --server 127.0.0.1:7999 close 205"), never)
+        self.assertFalse(d.block)
+        self.assertEqual(d.message, "revpoll: review 205 not checked (it belongs to another roborev daemon)")
+
+    def test_fails_open_with_warning(self):
+        def boom(j):
+            raise RuntimeError("daemon\ndown")
+
+        d = decide(bash("roborev close 205"), boom)
+        self.assertFalse(d.block)
+        self.assertIn("revpoll", d.message)
+        self.assertIn("daemon down", d.message)
+        self.assertEqual(len(d.message.splitlines()), 1)
+
+    def test_other_tools_and_disabled_enforcement_are_ignored(self):
+        never = lambda j: self.fail("check must not run")  # noqa: E731
+        self.assertEqual(decide({"tool_name": "Edit", "tool_input": {}}, never), Decision(False, ""))
+        self.assertEqual(decide(bash("roborev close 205"), never, enforce=False), Decision(False, ""))
+        self.assertEqual(decide(bash("git status"), never), Decision(False, ""))
+        self.assertEqual(decide({}, never), Decision(False, ""))
+        self.assertEqual(decide(None, never), Decision(False, ""))
+        self.assertEqual(decide({"tool_name": "Bash", "tool_input": {"command": 5}}, never), Decision(False, ""))
+
+
+class RunHookTests(unittest.TestCase):
+    def test_run_hook_exit_codes(self):
+        code, out, err = run_with(bash("roborev close 205"), CheckResult("missing", (1,), 1, ""))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("revpoll record 205", err)
+        code, out, err = run_with(bash("roborev close 205"), CheckResult("complete", (), 1, ""))
+        self.assertEqual((code, out, err), (0, "", ""))
+        self.assertEqual(run_with_raw("not json"), (0, "", ""))
+
+    def test_warnings_reach_the_user_without_blocking(self):
+        code, out, err = run_with(bash("roborev close 205"), CheckResult("skip", (), 0, "no structured findings"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            json.loads(out), {"systemMessage": "revpoll: review 205 not checked (no structured findings)"}
+        )
+        code, out, _ = run_with(bash("git status"), None, warning="settings: enforce must be true or false")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {"systemMessage": "revpoll: settings: enforce must be true or false"})
+
+
+class HookCliTests(unittest.TestCase):
+    """The `revpoll hook` command end to end, with a real ledger and a fake roborev."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = pathlib.Path(self._tmp.name)
+
+    def run_hook_cli(self, payload, ledger=None, settings=None):
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["hook"], stdin=io.StringIO(json.dumps(payload)), stdout=out, stderr=err, ledger=ledger,
+                    roborev=FakeRoborev(jobs={205: JobInfo(205, R205.uuid, "synthesis")}),
+                    settings=settings or Settings())
+        return code, out.getvalue(), err.getvalue()
+
+    def test_blocks_until_recorded_then_allows(self):
+        led = Ledger(self.tmp / "ledger.db")
+        self.addCleanup(led.close)
+        led.upsert_review(R205)
+        code, out, err = self.run_hook_cli(bash("roborev job close 205 2>&1"), ledger=led)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("findings 1, 2, 3, 4, 5, 6, 7 have no final verdict", err)
+        led.add_verdicts([V(R205, n, "invalid", None, "r") for n in range(1, 8)], {})
+        self.assertEqual(self.run_hook_cli(bash("roborev job close 205 2>&1"), ledger=led), (0, "", ""))
+
+    def test_setting_turns_enforcement_off(self):
+        led = Ledger(self.tmp / "ledger.db")
+        self.addCleanup(led.close)
+        led.upsert_review(R205)
+        result = self.run_hook_cli(bash("roborev close 205"), ledger=led, settings=Settings(enforce=False))
+        self.assertEqual(result, (0, "", ""))
+
+    def test_unusable_ledger_fails_open_with_a_warning(self):
+        blocker = self.tmp / "a-file"
+        blocker.write_text("not a directory")
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(blocker / "ledger.db")}):
+            code, out, err = self.run_hook_cli(bash("roborev close 205"))
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("revpoll: check skipped", json.loads(out)["systemMessage"])
+
+    def test_unrelated_commands_never_touch_the_ledger(self):
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "never" / "ledger.db")}):
+            self.assertEqual(self.run_hook_cli(bash("git status")), (0, "", ""))
+        self.assertFalse((self.tmp / "never").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
