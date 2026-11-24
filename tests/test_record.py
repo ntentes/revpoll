@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from revpoll.record import RecordError, parse_entries
@@ -39,6 +40,12 @@ class ParseEntriesTests(unittest.TestCase):
             "finding 4 appears more than once",
         ):
             self.assertIn(needle, text)
+
+    def test_odd_finding_numbers_are_rejected_not_crashed_on(self):
+        for odd in ("\u00b2", "9" * 5000, "", "1.5", True, None):
+            entry = {"finding": odd, "verdict": "invalid", "reason": "x"}
+            with self.assertRaises(RecordError, msg=repr(odd)[:20]):
+                parse_entries(json.dumps([entry]), 7)
 
     def test_not_a_json_array(self):
         for bad in ("", "{}", "not json", "[]", "[1]"):

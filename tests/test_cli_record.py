@@ -9,7 +9,7 @@ from revpoll.cli import main
 from revpoll.ledger import Ledger
 from revpoll.roborev import JobInfo
 
-from tests.helpers import ALL, MEMBER_UUID, R205, FailingRoborev, FakeRoborev
+from tests.helpers import ALL, MEMBER_UUID, R205, FailingRoborev, FakeRoborev, rows
 
 JOBS = {
     205: JobInfo(205, R205.uuid, "synthesis"),
@@ -98,6 +98,25 @@ class RecordCliTests(CliCase):
         self.assertEqual(code, 1)
         self.assertIn("2", out)
         self.assertIn("changed since it was recorded", out)
+
+    def test_unreadable_review_is_reported_not_recorded(self):
+        # roborev now returns this review without a field revpoll needs; the ledger still holds the old copy
+        row = next(r for r in rows("export_panel_sample.json") if r["review_id"] == R205.uuid)
+        del row["document"]["findings"][0]["severity"]
+        self.led.save_unread(R205.uuid, json.dumps(row), "review: missing field 'severity'")
+        code, _, err = self.run_cli(["record", "205"], stdin=ALL_SEVEN)
+        self.assertEqual(code, 1)
+        self.assertIn("could not be read", err)
+        self.assertIn("severity", err)
+        self.assertEqual(self.led.latest_verdicts(R205.uuid), {})
+        code, out, _ = self.run_cli(["check", "205"])
+        self.assertEqual(code, 0)
+        self.assertIn("could not be read", out)
+
+    def test_findings_refreshes_before_numbering(self):
+        fake = FakeRoborev(jobs=JOBS)
+        self.run_cli(["findings", "205"], roborev=fake)
+        self.assertTrue(fake.calls)  # numbers shown must be the ones `record` will see
 
     def test_member_job_is_skipped(self):  # Review Focus 2
         code, out, _ = self.run_cli(["check", "203"])

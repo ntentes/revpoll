@@ -44,6 +44,7 @@ def _numbers(values) -> str:
 
 
 def _cmd_findings(args, ledger, roborev, stdin, out, err) -> int:
+    _refresh(ledger, roborev, err)  # show the numbering `record` will use
     try:
         review = ops.resolve(args.job, ledger, roborev)
     except ops.NotScorable as exc:

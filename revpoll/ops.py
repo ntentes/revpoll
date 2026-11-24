@@ -89,6 +89,7 @@ class NotScorable(Exception):
 
 PANEL_MEMBER = "panel member"
 NO_FINDINGS = "no structured findings"
+UNREADABLE = "roborev's output for it could not be read"
 
 
 def resolve(job_id: int, ledger: Ledger, roborev: Roborev) -> Review:
@@ -101,6 +102,11 @@ def resolve(job_id: int, ledger: Ledger, roborev: Roborev) -> Review:
     if review is None:
         sync(ledger, roborev)
         review = ledger.get_review(info.uuid)
+    # If roborev's latest copy of this review could not be read, say so: an older cached copy
+    # must not be judged in its place, and "no findings" would hide the real reason.
+    for uuid, _, reason in ledger.unread():
+        if uuid == info.uuid:
+            raise NotScorable(f"{UNREADABLE}: {reason}")
     if review is None:
         raise NotScorable(NO_FINDINGS)
     return review
