@@ -1,0 +1,74 @@
+import json
+import pathlib
+import unittest
+
+from revpoll.roborev import Roborev, RoborevError
+
+FIX = pathlib.Path(__file__).parent / "fixtures"
+
+
+class FakeRun:
+    """Stands in for the roborev binary: records argv, replays queued results."""
+
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        return self.results.pop(0)
+
+
+def page(reviews, truncated=False, next_cursor=None):
+    return json.dumps({"reviews": reviews, "truncated": truncated, "next_cursor": next_cursor})
+
+
+class RoborevTests(unittest.TestCase):
+    def test_job_info_reads_uuid_and_role(self):
+        run = FakeRun([(0, (FIX / "show_205.json").read_text(), "")])
+        info = Roborev(run).job_info(205)
+        self.assertEqual(run.calls[0], ["roborev", "show", "--job", "205", "--json"])
+        self.assertEqual(
+            (info.job_id, info.uuid, info.panel_role),
+            (205, "270fc39a-93b1-4256-9ea7-63821ca3f3af", "synthesis"),
+        )
+
+    def test_member_job_role(self):
+        run = FakeRun([(0, (FIX / "show_203_member.json").read_text(), "")])
+        self.assertEqual(Roborev(run).job_info(203).panel_role, "member")
+
+    def test_export_follows_truncated_pages(self):
+        run = FakeRun(
+            [
+                (0, page([{"review_id": "a"}], truncated=True, next_cursor="c1"), ""),
+                (0, page([{"review_id": "b"}], next_cursor="c2"), ""),
+            ]
+        )
+        result = Roborev(run).export(cursor="c0")
+        self.assertEqual(([r["review_id"] for r in result.rows], result.next_cursor), (["a", "b"], "c2"))
+        self.assertEqual(run.calls[0], ["roborev", "export", "reviews", "--cursor", "c0"])
+        self.assertEqual(run.calls[1], ["roborev", "export", "reviews", "--cursor", "c1"])
+
+    def test_rejected_cursor_falls_back_to_full_export(self):
+        run = FakeRun([(3, "", "cursor belongs to a different database"), (0, page([]), "")])
+        Roborev(run).export(cursor="stale")
+        self.assertEqual(run.calls[1], ["roborev", "export", "reviews"])
+
+    def test_updated_since_is_passed_through(self):
+        run = FakeRun([(0, page([]), "")])
+        Roborev(run).export(updated_since="2026-11-24T00:00:00Z")
+        self.assertEqual(
+            run.calls[0], ["roborev", "export", "reviews", "--updated-since", "2026-11-24T00:00:00Z"]
+        )
+
+    def test_failure_raises_with_stderr(self):
+        with self.assertRaisesRegex(RoborevError, "daemon not running"):
+            Roborev(FakeRun([(1, "", "daemon not running")])).job_info(1)
+
+    def test_non_json_output_raises(self):
+        with self.assertRaises(RoborevError):
+            Roborev(FakeRun([(0, "not json", "")])).job_info(1)
+
+
+if __name__ == "__main__":
+    unittest.main()
