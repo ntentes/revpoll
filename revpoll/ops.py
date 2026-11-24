@@ -158,6 +158,8 @@ def resolve(target: int | str, ledger: Ledger, roborev: Roborev, refresh: bool =
     if info.panel_role == "member":
         # A member's findings are triaged through the merged review, never on their own.
         raise NotScorable(PANEL_MEMBER)
+    # The export does not carry a lone reviewer's review type or the job number; this lookup does.
+    ledger.note_job(info.uuid, target, info.review_type)
     review = ledger.get_review(info.uuid)
     if review is None:
         sync(ledger, roborev)
@@ -265,6 +267,7 @@ def pending(ledger: Ledger, project: str | None = None, include_open: bool = Fal
     """
     latest = ledger.latest_verdicts()  # loaded once, for every review
     job_ids = {uuid: v.job_id for (uuid, _), v in latest.items() if v.job_id is not None}
+    job_ids.update(ledger.job_ids())
     found = []
     for review in scored_reviews(ledger, project=project):
         if not review.findings or not (review.closed or include_open):

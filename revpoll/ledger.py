@@ -7,7 +7,7 @@ import pathlib
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .model import Review, review_from_json, review_to_json
 
@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS unread (
     review_uuid TEXT PRIMARY KEY,
     raw_row TEXT NOT NULL,
     reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_facts (
+    review_uuid TEXT PRIMARY KEY,
+    job_id INTEGER,
+    review_type TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -117,9 +122,39 @@ class Ledger:
             [(review.uuid, review.completed_at, review.project, review_to_json(review))],
         )
 
+    def _typed(self, reviews: list[Review]) -> list[Review]:
+        """Fill in the review type of single-reviewer reviews from what job lookups have taught us.
+
+        roborev's export gives a review type for panel members only. It is kept beside the
+        review, not in it, so that a later sync cannot overwrite it with the export's blank.
+        """
+        types = dict(self._read("SELECT review_uuid, review_type FROM job_facts WHERE review_type != ''"))
+        out = []
+        for review in reviews:
+            learned = types.get(review.uuid)
+            lone = len(review.reviewers) == 1 and review.reviewers[0].name == ""
+            if learned and lone and not review.reviewers[0].review_type:
+                review = replace(review, reviewers=(replace(review.reviewers[0], review_type=learned),))
+            out.append(review)
+        return out
+
+    def note_job(self, review_uuid: str, job_id: int, review_type: str) -> None:
+        """Remember what a job lookup said about a review: its job number and its review type."""
+        self._write(
+            "INSERT INTO job_facts (review_uuid, job_id, review_type) VALUES (?, ?, ?) "
+            "ON CONFLICT(review_uuid) DO UPDATE SET job_id = excluded.job_id, "
+            "review_type = CASE WHEN excluded.review_type != '' THEN excluded.review_type "
+            "ELSE job_facts.review_type END",
+            [(review_uuid, job_id, review_type or "")],
+        )
+
+    def job_ids(self) -> dict[str, int]:
+        found = self._read("SELECT review_uuid, job_id FROM job_facts WHERE job_id IS NOT NULL")
+        return dict(found)
+
     def get_review(self, uuid: str) -> Review | None:
         found = self._read("SELECT data FROM reviews WHERE uuid = ?", (uuid,))
-        return review_from_json(found[0][0]) if found else None
+        return self._typed([review_from_json(found[0][0])])[0] if found else None
 
     def reviews(self, since: str | None = None, until: str | None = None,
                 project: str | None = None, after: str | None = None) -> list[Review]:
@@ -139,14 +174,14 @@ class Ledger:
             params.append(project)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         found = self._read(f"SELECT data FROM reviews{where} ORDER BY completed_at, uuid", tuple(params))
-        return [review_from_json(data) for (data,) in found]
+        return self._typed([review_from_json(data) for (data,) in found])
 
     def find_reviews(self, id_prefix: str) -> list[Review]:
         """Reviews whose id starts with the given text."""
         found = self._read(
             "SELECT data FROM reviews WHERE substr(uuid, 1, ?) = ? ORDER BY uuid", (len(id_prefix), id_prefix)
         )
-        return [review_from_json(data) for (data,) in found]
+        return self._typed([review_from_json(data) for (data,) in found])
 
     # verdicts
 

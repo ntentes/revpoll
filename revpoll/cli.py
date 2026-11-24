@@ -101,7 +101,7 @@ def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
         short = review.uuid[:8]
         # The whole id in the commands: a short prefix can match more than one review.
         target = str(item.job_id) if item.job_id is not None else f"--review {review.uuid}"
-        lineup = " + ".join(r.model for r in review.reviewers)
+        lineup = " + ".join(report.labels_for(review, aliases=args.settings.model_aliases))
         print("", file=out)
         print(
             f"  {short}  {review.project or '-'}  {(review.commit or '-')[:7]}  {review.completed_at[:10]}  "
@@ -171,9 +171,9 @@ def _cmd_models(args, ledger, roborev, stdin, out, err) -> int:
     if not seen:
         print("No scored reviews yet.", file=out)
         return OK
-    rows = [["Harness", "Reported as", "Counted as", "Reviews"]]
-    rows += [[m.harness, m.reported, m.chosen, str(m.reviews)] for m in seen]
-    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    rows = [["Harness", "Reported as", "Counted as", "Reviews", "Review type"]]
+    rows += [[m.harness, m.reported, m.chosen, str(m.reviews), m.review_type] for m in seen]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for r in rows:
         print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(r)).rstrip(), file=out)
     return OK

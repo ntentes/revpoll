@@ -35,6 +35,12 @@ class RoborevTests(unittest.TestCase):
             (205, "270fc39a-93b1-4256-9ea7-63821ca3f3af", "synthesis"),
         )
 
+    def test_job_info_reads_the_review_type(self):
+        design = json.dumps({"uuid": "u-1", "job": {"review_type": "design"}})
+        self.assertEqual(Roborev(FakeRun([(0, design, "")])).job_info(215).review_type, "design")
+        bare = json.dumps({"uuid": "u-2", "job": {}})
+        self.assertEqual(Roborev(FakeRun([(0, bare, "")])).job_info(216).review_type, "")
+
     def test_member_job_role(self):
         run = FakeRun([(0, (FIX / "show_203_member.json").read_text(), "")])
         self.assertEqual(Roborev(run).job_info(203).panel_role, "member")

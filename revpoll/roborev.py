@@ -23,6 +23,7 @@ class JobInfo:
     job_id: int
     uuid: str
     panel_role: str  # "" | "member" | "synthesis"
+    review_type: str = ""  # "default", "design", "security", ...; "" when roborev does not say
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,12 @@ class Roborev:
         if not uuid:
             raise RoborevError(f"roborev returned no review uuid for job {job_id}")
         job = data.get("job") or {}
-        return JobInfo(job_id=job_id, uuid=uuid, panel_role=job.get("panel_role") or "")
+        return JobInfo(
+            job_id=job_id,
+            uuid=uuid,
+            panel_role=job.get("panel_role") or "",
+            review_type=job.get("review_type") or "",
+        )
 
     def export(self, cursor: str | None = None, updated_since: str | None = None) -> ExportPage:
         """All matching export rows, fetched a bounded page at a time.

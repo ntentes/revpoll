@@ -30,6 +30,7 @@ R208 = review_from_export(panel_row("57d399ab"))  # both passed
 R211 = review_from_export(panel_row("5929f6c3"))  # both passed
 R214 = review_from_export(panel_row("55f31aa9"))  # first found one, second passed
 ALL = [R202, R205, R208, R211, R214]
+SOLO = review_from_export(rows("export_single.json")[0])  # one reviewer, no panel, nine findings
 
 MEMBER_UUID = "33e7e849-ab0d-4dc4-947f-160915d0caa4"  # job 203, a member of 205
 

@@ -10,7 +10,7 @@ from revpoll.ledger import Ledger
 from revpoll.ops import scored_reviews, sync
 from revpoll.roborev import ExportPage
 
-from tests.helpers import ALL, R205, FakeRoborev, V, clone, rows
+from tests.helpers import ALL, R205, SOLO, FakeRoborev, V, clone, rows
 
 
 class LedgerCase(unittest.TestCase):
@@ -64,6 +64,32 @@ class LedgerTests(LedgerCase):
         fresh = Ledger(self.path)
         self.addCleanup(fresh.close)
         self.assertEqual(len(fresh.latest_verdicts(R205.uuid)), 4)
+
+
+class JobFactsTests(LedgerCase):
+    """roborev's export omits the review type of a single-reviewer review; the job lookup has it."""
+
+    def test_review_type_learned_from_a_job_is_applied_and_survives_a_refresh(self):
+        self.led.upsert_review(SOLO)
+        self.assertEqual(self.led.get_review(SOLO.uuid).reviewers[0].review_type, "")
+        self.led.note_job(SOLO.uuid, 215, "design")
+        self.assertEqual(self.led.get_review(SOLO.uuid).reviewers[0].review_type, "design")
+        self.led.upsert_review(dataclasses.replace(SOLO, closed=True))  # what a later sync does
+        self.assertEqual(self.led.get_review(SOLO.uuid).reviewers[0].review_type, "design")
+        self.assertEqual([r.reviewers[0].review_type for r in self.led.reviews()], ["design"])
+        self.assertEqual(self.led.find_reviews(SOLO.uuid[:8])[0].reviewers[0].review_type, "design")
+        self.assertEqual(self.led.job_ids(), {SOLO.uuid: 215})
+
+    def test_an_unknown_type_does_not_erase_a_known_one(self):
+        self.led.upsert_review(SOLO)
+        self.led.note_job(SOLO.uuid, 215, "design")
+        self.led.note_job(SOLO.uuid, 215, "")
+        self.assertEqual(self.led.get_review(SOLO.uuid).reviewers[0].review_type, "design")
+
+    def test_panel_members_keep_the_types_the_export_gave(self):
+        self.led.upsert_review(R205)
+        self.led.note_job(R205.uuid, 205, "design")
+        self.assertEqual([r.review_type for r in self.led.get_review(R205.uuid).reviewers], ["default", "default"])
 
 
 class FirstOpenTests(unittest.TestCase):

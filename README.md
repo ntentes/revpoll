@@ -112,6 +112,15 @@ line-up of the members that completed.
 Calibration uses each reviewer's own severity, taken from its own output,
 because roborev's merge step can change a finding's severity.
 
+A reviewer with a non-default review type is a different row, labelled with
+the type: `gpt-6-astra [design]`, `gpt-5.6-sol [security]`. roborev gives a
+design or security reviewer a different job from a code reviewer, so their
+numbers are kept apart, in line-ups of their own. For a panel member the type
+comes from roborev's export. For a single reviewer the export leaves it out,
+and revpoll learns it the first time the review is looked up by job number,
+which the hook does on every close; until then such a review counts as
+default.
+
 The harness (roborev's `agent`: Codex, Copilot CLI and so on) is always shown.
 By default a model that moves between harnesses stays in the same table;
 `--by-harness` gives each harness and model its own.
@@ -149,11 +158,13 @@ The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
   report as unjudged findings.
 - A close aimed at another roborev daemon (`--server`, `ROBOREV_DATA_DIR`) is
   let through with a warning, not checked.
-- None of the three hooks has yet been triggered from inside its harness. Each
-  follows that harness's documented hook protocol (for Copilot CLI, the
-  installed CLI's own `copilot help hooks`), and the hook command has been
-  exercised by piping each harness's payload shape into it. Try a close on a
-  review with unrecorded findings after installing, to see the block.
+- The Claude Code hook has blocked a real close from inside Claude Code. The
+  Codex and Copilot CLI hooks have not yet been triggered from inside their
+  harnesses: each follows that harness's documented hook protocol (for Copilot
+  CLI, the installed CLI's own `copilot help hooks`), and the hook command has
+  been exercised by piping each payload shape into it.
+- A single-reviewer design or security review that is recorded with `--review`
+  and never looked up by job number is counted as a default review.
 - The hook reads the command the agent is about to run. A close hidden
   inside `bash -c "..."`, a `$(...)` substitution or a script is not seen. The
   hook is a reminder for a cooperative agent, not a security boundary.

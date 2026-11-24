@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass, field
 
 from .ledger import Verdict
-from .model import SEVERITIES, Finding, Review
+from .model import DEFAULT_REVIEW_TYPES, SEVERITIES, Finding, Review
 from .record import FINAL
 
 IMPACT_ORDER = ("critical", "high", "medium", "low")
@@ -65,6 +65,7 @@ class ModelSeen:
     reported: str
     chosen: str
     reviews: int
+    review_type: str = "default"
 
 
 def canonical_model(harness: str, model: str, aliases: dict[str, list]) -> str:
@@ -80,9 +81,16 @@ def canonical_model(harness: str, model: str, aliases: dict[str, list]) -> str:
     return plain if plain is not None else model
 
 
-def _labels(review: Review, by_harness: bool, aliases: dict[str, list]) -> list[str]:
+def labels_for(review: Review, by_harness: bool = False, aliases: dict[str, list] | None = None) -> list[str]:
     """One row label per reviewer, unique within the review."""
-    chosen = [canonical_model(r.harness, r.model, aliases) for r in review.reviewers]
+    aliases = aliases or {}
+    # A design or security reviewer is given a different job from a code reviewer, so a
+    # non-default review type is part of who the reviewer is: "model [design]".
+    chosen = [
+        canonical_model(r.harness, r.model, aliases)
+        + ("" if r.review_type in DEFAULT_REVIEW_TYPES else f" [{r.review_type}]")
+        for r in review.reviewers
+    ]
     counts = Counter(chosen)
     labels = [
         f"{name} ({r.harness})" if by_harness or counts[name] > 1 else name
@@ -209,7 +217,7 @@ def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict], by_ha
     for review in reviews:
         if not review.reviewers:
             continue
-        labels = _labels(review, by_harness, aliases)
+        labels = labels_for(review, by_harness, aliases)
         grouped.setdefault(tuple(sorted(labels)), []).append((review, labels))
 
     tables = []
@@ -257,10 +265,12 @@ def list_models(reviews: list[Review], aliases: dict[str, list] | None = None) -
     seen: Counter = Counter()
     for review in reviews:
         for reviewer in review.reviewers:
-            seen[(reviewer.harness, reviewer.model)] += 1
+            kind = "default" if reviewer.review_type in DEFAULT_REVIEW_TYPES else reviewer.review_type
+            seen[(reviewer.harness, reviewer.model, kind)] += 1
     return [
-        ModelSeen(harness=harness, reported=model, chosen=canonical_model(harness, model, aliases), reviews=count)
-        for (harness, model), count in sorted(seen.items())
+        ModelSeen(harness=harness, reported=model, chosen=canonical_model(harness, model, aliases),
+                  reviews=count, review_type=kind)
+        for (harness, model, kind), count in sorted(seen.items())
     ]
 
 

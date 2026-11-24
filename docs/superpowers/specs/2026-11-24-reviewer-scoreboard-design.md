@@ -326,6 +326,19 @@ unattributed findings and unjudged findings. When a model has fewer than 20
 judged findings in a table, its rates are marked low-sample (threshold is a
 setting).
 
+**Review type.** roborev gives a design, security or other typed reviewer a
+different prompt from a code reviewer (job 215 opens "You are a design
+reviewer", job 221 "You are a code reviewer"). A non-default review type is
+therefore part of the reviewer's identity: its row is labelled `model [type]`
+and it forms line-ups of its own. `default`, `review`, `general` and an empty
+type all count as default.
+
+The export carries `review_type` for panel members but not for a
+single-reviewer review; `roborev show --job` does. So each lookup by job
+number records the review's type and job number beside the review in the
+ledger, where a later sync cannot overwrite them. A single-reviewer review
+that has never been looked up by job number counts as default.
+
 **Harness.** roborev's `agent` is the harness a model runs through (Codex,
 Copilot CLI, Claude Code and so on). It is always recorded and always shown
 beside the model. By default it does not split line-ups: a line-up is keyed by

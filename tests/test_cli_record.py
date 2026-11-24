@@ -10,7 +10,7 @@ from revpoll.cli import main
 from revpoll.ledger import Ledger
 from revpoll.roborev import JobInfo, RoborevError
 
-from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, FailingRoborev, FakeRoborev, rows
+from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, SOLO, FailingRoborev, FakeRoborev, rows
 
 JOBS = {
     205: JobInfo(205, R205.uuid, "synthesis"),
@@ -178,6 +178,20 @@ class ReviewIdTests(CliCase):
     def test_job_and_review_are_alternatives(self):
         self.assertEqual(self.run_cli(["check"])[0], 2)
         self.assertEqual(self.run_cli(["check", "205", "--review", R205.uuid[:8]])[0], 2)
+
+
+class ReviewTypeTests(CliCase):
+    def test_looking_a_review_up_by_job_teaches_the_ledger_its_type(self):
+        self.led.upsert_review(SOLO)
+        jobs = {**JOBS, 215: JobInfo(215, SOLO.uuid, "", "design")}
+        self.run_cli(["check", "215"], roborev=FakeRoborev(jobs=jobs))
+        out = self.run_cli(["report", "--json"])[1]
+        lineups = [tuple(t["lineup"]) for t in json.loads(out)["tables"]]
+        self.assertIn(("gpt-5.6-sol [design]",), lineups)
+        listing = self.run_cli(["pending", "--all"])[1]  # this sample review is still open
+        self.assertIn("revpoll record 215", listing)  # the job number is remembered too
+        self.assertIn("(gpt-5.6-sol [design])", listing)
+        self.assertRegex(self.run_cli(["models"])[1], r"copilot\s+gpt-5\.6-sol\s+gpt-5\.6-sol\s+1\s+design")
 
 
 class PendingTests(CliCase):

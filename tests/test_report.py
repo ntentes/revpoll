@@ -13,7 +13,7 @@ from revpoll.model import review_from_export
 from revpoll.report import build, canonical_model, list_models, render_json, render_text
 from revpoll.settings import Settings, load_settings, load_settings_from
 
-from tests.helpers import ALL, R202, R205, R208, R211, R214, FakeRoborev, V, clone, panel_row
+from tests.helpers import ALL, R202, R205, R208, R211, R214, SOLO, FakeRoborev, V, clone, panel_row
 
 SOL, SONNET = "gpt-5.6-sol", "claude-sonnet-5-5"
 
@@ -150,6 +150,22 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(build([twin], {})[0].lineup, ("gpt-x (codex)", "gpt-x (copilot)"))
         same = with_reviewers(R205, ["gpt-x", "gpt-x"], harnesses=["copilot", "copilot"])
         self.assertEqual(build([same], {})[0].lineup, ("gpt-x (copilot, sol)", "gpt-x (copilot, sonnet)"))
+
+    def test_review_type_gets_its_own_row_and_table(self):
+        design = dataclasses.replace(
+            SOLO, uuid="design-1", reviewers=(dataclasses.replace(SOLO.reviewers[0], review_type="design"),)
+        )
+        tables = build([SOLO, design], {})
+        self.assertEqual(sorted(t.lineup for t in tables), [(SOL,), (f"{SOL} [design]",)])
+        # a code reviewer and a security reviewer on the same model are two rows of one panel
+        typed = tuple(dataclasses.replace(r, model=SOL, harness="copilot", review_type=t)
+                      for r, t in zip(R205.reviewers, ("default", "security")))
+        mixed = dataclasses.replace(R205, reviewers=typed)
+        self.assertEqual(build([mixed], {})[0].lineup, (SOL, f"{SOL} [security]"))
+        self.assertEqual(build([mixed], {}, by_harness=True)[0].lineup,
+                         (f"{SOL} (copilot)", f"{SOL} [security] (copilot)"))
+        seen = {(m.reported, m.review_type): m.reviews for m in list_models([SOLO, design, mixed])}
+        self.assertEqual(seen, {(SOL, "default"): 2, (SOL, "design"): 1, (SOL, "security"): 1})
 
     def test_aliases_pool_different_spellings(self):
         renamed = with_reviewers(R211, ["gpt-5.6", SONNET], harnesses=["codex", "claude-code"])
