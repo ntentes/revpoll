@@ -131,7 +131,10 @@ The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
 - A close aimed at another roborev daemon (`--server`, `ROBOREV_DATA_DIR`) is
   let through with a warning, not checked.
 - The hook reads the command Claude Code is about to run. A close hidden
-  inside `bash -c "..."` or a script is not seen.
+  inside `bash -c "..."`, a `$(...)` substitution or a script is not seen. The
+  hook is a reminder for a cooperative agent, not a security boundary.
+- The hook checks the ledger's copy of a review and refreshes it only when the
+  review is new to the ledger, so that closing stays fast.
 - Reviews made before roborev v0.75 have no structured findings and are not
   scored.
 - Cost per valid finding appears only when roborev reports a cost.

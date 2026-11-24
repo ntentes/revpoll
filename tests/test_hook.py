@@ -70,6 +70,23 @@ class FindClosesTests(unittest.TestCase):
             ("roborev close", []),
             ("roborev close abc", []),
             ("", []),
+            # shell keywords and transparent prefixes in front of the command
+            ("if true; then roborev close 205; fi", [205]),
+            ("for j in 1; do roborev close 205; done", [205]),
+            ("command roborev close 205", [205]),
+            ("env ROBOREV_COLOR_MODE=never roborev close 205", [205]),
+            # roborev's own flag forms
+            ("roborev close 205 --reopen=false", [205]),
+            ("roborev close 205 --reopen=true", []),
+            ("roborev close 205 --reopen --reopen=false", [205]),
+            ("roborev close 205 --help", []),
+            ("roborev close -h", []),
+            # punctuation that is an argument, not an operator
+            ("echo ';' roborev close 205", []),
+            ("echo \\; roborev close 205", []),
+            ("echo 'a && b' && roborev close 205", [205]),
+            # a quoted redirection target with an escaped quote in it
+            ('roborev close > "a\\"b.txt" 205', [205]),
         ]:
             self.assertEqual(ids(cmd), expected, cmd)
 
@@ -90,6 +107,8 @@ class FindClosesTests(unittest.TestCase):
         self.assertEqual(ids(cmd + "\nroborev close 205"), [205])
         plain = "cat <<EOF > notes.txt\nroborev close 99\nEOF\nroborev close 205"
         self.assertEqual(ids(plain), [205])
+        hyphenated = "cat <<END-NOTE\nroborev close 99\nEND-NOTE\nroborev close 205"
+        self.assertEqual(ids(hyphenated), [205])
 
     def test_unparsable_command_finds_nothing(self):
         self.assertEqual(ids("roborev close 205 'unterminated"), [])

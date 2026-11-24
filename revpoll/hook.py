@@ -9,6 +9,7 @@ import pathlib
 import re
 import shlex
 import shutil
+import stat
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -19,10 +20,17 @@ from .record import IMPACT_HELP
 
 CLOSE_VERBS = ("close", "address", "resolve")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_.-]*)\2")
 # Longest first, so ">>" is not read as ">" twice.
 REDIRECTS = ("&>>", "<<<", "<<-", "&>", ">>", "<<", ">&", "<&", ">|", "<>", ">", "<")
 SEPARATOR_CHARS = set("();<>|&")
+# Punctuation that is quoted or escaped is an argument, not an operator. shlex forgets the
+# quoting, so such characters are swapped for these stand-ins before it runs.
+QUOTED_PUNCTUATION = {ord(c): 0xE000 + i for i, c in enumerate("();<>|&")}
+# Words the shell allows in front of a command without changing which command runs.
+PREFIX_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "time", "command",
+                "builtin", "exec", "nohup", "env", "sudo"}
+TRUE_VALUES = {"1", "t", "true"}
 OTHER_DAEMON = "it belongs to another roborev daemon"
 
 
@@ -63,9 +71,14 @@ def _skip_word(text: str, i: int) -> int:
             break
         if c == "\\" and i + 1 < n:
             i += 2
-        elif c in "'\"":
-            end = text.find(c, i + 1)
+        elif c == "'":
+            end = text.find("'", i + 1)
             i = n if end == -1 else end + 1
+        elif c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            i += 1
         else:
             i += 1
     return i
@@ -84,9 +97,9 @@ def _normalise(command: str) -> str:
     while i < n:
         c = command[i]
         if quote:
-            out.append(c)
+            out.append(c.translate(QUOTED_PUNCTUATION))
             if c == "\\" and quote == '"' and i + 1 < n:
-                out.append(command[i + 1])
+                out.append(command[i + 1].translate(QUOTED_PUNCTUATION))
                 i += 1
             elif c == quote:
                 quote = ""
@@ -101,7 +114,7 @@ def _normalise(command: str) -> str:
             if command[i + 1] == "\n":  # line continuation
                 i += 2
                 continue
-            out.append(command[i : i + 2])
+            out.append("\\" + command[i + 1].translate(QUOTED_PUNCTUATION))
             i += 2
             continue
         if c == "\n":
@@ -149,7 +162,7 @@ def _simple_commands(command: str) -> list[list[str]]:
 
 def _close_in(words: list[str]) -> Close | None:
     other_daemon = False
-    while words and ASSIGNMENT.match(words[0]):
+    while words and (ASSIGNMENT.match(words[0]) or words[0] in PREFIX_WORDS):
         if words[0].startswith("ROBOREV_DATA_DIR="):
             other_daemon = True
         words = words[1:]
@@ -167,6 +180,10 @@ def _close_in(words: list[str]) -> Close | None:
             other_daemon = True
         elif word == "--reopen":
             reopen = True
+        elif word.startswith("--reopen="):  # roborev takes the last value given
+            reopen = word.split("=", 1)[1].lower() in TRUE_VALUES
+        elif word in ("-h", "--help"):
+            return None  # prints help; closes nothing
         elif word.startswith("-"):
             continue
         else:
@@ -280,7 +297,16 @@ def hook_command() -> str:
 
 
 def _is_ours(hook) -> bool:
-    return isinstance(hook, dict) and str(hook.get("command", "")).strip().endswith(HOOK_SUFFIX)
+    """True for the two command forms `hook_command` writes, and nothing else."""
+    if not isinstance(hook, dict):
+        return False
+    try:
+        words = shlex.split(str(hook.get("command", "")))
+    except ValueError:
+        return False
+    if len(words) == 2:
+        return os.path.basename(words[0]) == "revpoll" and words[1] == "hook"
+    return len(words) == 4 and words[1:] == ["-m", "revpoll", "hook"]
 
 
 def _load_settings_file(path: pathlib.Path) -> tuple[dict, bool]:
@@ -303,14 +329,21 @@ def _load_settings_file(path: pathlib.Path) -> tuple[dict, bool]:
 
 def _save_settings_file(path: pathlib.Path, data: dict, existed: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if existed else None
     backup = path.with_name(path.name + BACKUP_SUFFIX)
     if existed and not backup.exists():
-        backup.write_bytes(path.read_bytes())
+        # Settings can hold credentials: the copy is created private, then given the original's mode.
+        descriptor = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as copy:
+            copy.write(path.read_bytes())
+        os.chmod(backup, mode)
     # Write beside the target and rename, so a crash never leaves half a settings file.
     handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(handle, "w") as temp:
             temp.write(json.dumps(data, indent=2) + "\n")
+        if mode is not None:
+            os.chmod(temp_name, mode)
         os.replace(temp_name, path)
     except BaseException:
         with contextlib.suppress(OSError):

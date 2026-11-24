@@ -347,8 +347,7 @@ def _table_text(table: Table) -> list[str]:
 
     lines.append("")
     if all(row.cost_per_valid is None for row in table.rows):
-        why = "no valid findings yet" if any(row.cost_reported for row in table.rows) else "roborev reported no cost"
-        lines.append(f"  cost per valid finding: unavailable ({why})")
+        lines.append("  cost per valid finding: unavailable")
     lines.append(
         f"  unjudged findings: {table.unjudged_findings}; unattributed findings: {table.unattributed_findings}; "
         f"reviews with non-voting members: {table.reviews_with_non_voting}"

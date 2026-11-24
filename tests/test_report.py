@@ -203,7 +203,9 @@ class RenderTests(unittest.TestCase):
         text = render_text(build([priced], {}), [])  # costs known, but nothing judged valid yet
         self.assertIn("cost per valid finding: unavailable", text)
         self.assertNotIn("reported no cost", text)
-        self.assertIn("reported no cost", render_text(TABLES, []))  # here roborev really gave none
+        # The line gives no reason: with costs known for only some reviews, any reason would be a guess.
+        self.assertNotIn("reported no cost", render_text(TABLES, []))
+        self.assertNotIn("no valid findings yet", text)
 
     def test_json_output_is_complete(self):
         data = json.loads(render_json(TABLES, []))
