@@ -1,0 +1,863 @@
+{
+ "schema_version": 2,
+ "tool": "roborev",
+ "tool_version": "v0.75.0",
+ "generated_at": "2026-11-24T22:16:02Z",
+ "database_id": "",
+ "profile": "content",
+ "window": {
+  "field": "completed_at",
+  "since": "2026-11-24T00:00:00Z",
+  "until": null
+ },
+ "truncated": false,
+ "next_cursor": "",
+ "reviews": [
+  {
+   "review_id": "aab0d282-79d6-485b-9b75-4cabac06bdda",
+   "status": "done",
+   "verdict": "fail",
+   "created_at": "2026-11-24T19:55:03Z",
+   "completed_at": "2026-11-24T19:56:28Z",
+   "duration_ms": 1,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "Adds paginated customer search, cached order totals, and CSV export, but contains correctness, security, and data-integrity defects.",
+    "verdict": "fail",
+    "findings": [
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": "security",
+      "confidence": 1,
+      "problem": "A customer value such as `' OR 1=1 -- ` is interpolated into SQL, bypassing the customer filter and even commenting out the limit, exposing every order. Apostrophes in legitimate customer names also cause query failures.",
+      "fix": "Parameterize the pattern, for example `WHERE customer LIKE ?` with `(f\"%{customer}%\",)`. Escape LIKE wildcards too if customer text should be interpreted literally.",
+      "file": "orders.py",
+      "start_line": 21,
+      "end_line": 21,
+      "location": "orders.py:21",
+      "sources": [
+       1
+      ]
+     },
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The default `page=1` produces offset 20, so the normal first-page request skips the newest 20 orders and returns the second page.",
+      "fix": "For one-based page numbers, calculate `(page - 1) * PAGE_SIZE` and reject pages below 1; alternatively make the API explicitly zero-based and default to 0.",
+      "file": "orders.py",
+      "start_line": 18,
+      "end_line": 18,
+      "location": "orders.py:18",
+      "sources": [
+       1
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The mutable default cache survives across calls and connections. After totaling order ID 1 as 10 in one database, totaling ID 1 as 99 in another connection incorrectly returns 10.",
+      "fix": "Use `cache=None` and create a fresh dictionary per invocation, preserving caching only for duplicate IDs within that calculation. If cross-call caching is required, scope it to the connection and provide invalidation.",
+      "file": "orders.py",
+      "start_line": 27,
+      "end_line": 27,
+      "location": "orders.py:27",
+      "sources": [
+       1
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "When more than 20 orders match, export writes only the single page returned by `search_orders`; all remaining matching orders are silently omitted.",
+      "fix": "Export all matching rows using a dedicated ordered query or iterate through every page until exhausted.",
+      "file": "orders.py",
+      "start_line": 39,
+      "end_line": 39,
+      "location": "orders.py:39",
+      "sources": [
+       1
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "Fields containing commas, quotes, or newlines are written without CSV quoting, producing shifted columns or multiple records when parsed.",
+      "fix": "Write rows with `csv.writer` and open the file using `newline=\"\"`.",
+      "file": "orders.py",
+      "start_line": 43,
+      "end_line": 43,
+      "location": "orders.py:43",
+      "sources": [
+       1
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "If a write fails, such as when the disk fills, the exception is discarded and the function returns the full row count despite leaving a partial export.",
+      "fix": "Use a context manager to close the file and allow write/flush/close failures to propagate; report a count only after the entire export succeeds.",
+      "file": "orders.py",
+      "start_line": 44,
+      "end_line": 46,
+      "location": "orders.py:44-46",
+      "sources": [
+       1
+      ]
+     }
+    ],
+    "source_labels": [
+     "copilot"
+    ]
+   },
+   "closed": true,
+   "updated_at": "2026-11-24T20:00:33Z",
+   "subagents": [
+    {
+     "review_id": "edc7155b-1e8f-4b0d-9507-394a038e1390",
+     "name": "sol",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T19:56:28Z",
+     "duration_ms": 84657,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds paginated customer search, cached order totals, and CSV export, but contains correctness, security, and data-integrity defects.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": "security",
+        "confidence": 1,
+        "problem": "A customer value such as `' OR 1=1 -- ` is interpolated into SQL, bypassing the customer filter and even commenting out the limit, exposing every order. Apostrophes in legitimate customer names also cause query failures.",
+        "fix": "Parameterize the pattern, for example `WHERE customer LIKE ?` with `(f\"%{customer}%\",)`. Escape LIKE wildcards too if customer text should be interpreted literally.",
+        "file": "orders.py",
+        "start_line": 21,
+        "end_line": 21,
+        "location": "orders.py:21"
+       },
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The default `page=1` produces offset 20, so the normal first-page request skips the newest 20 orders and returns the second page.",
+        "fix": "For one-based page numbers, calculate `(page - 1) * PAGE_SIZE` and reject pages below 1; alternatively make the API explicitly zero-based and default to 0.",
+        "file": "orders.py",
+        "start_line": 18,
+        "end_line": 18,
+        "location": "orders.py:18"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The mutable default cache survives across calls and connections. After totaling order ID 1 as 10 in one database, totaling ID 1 as 99 in another connection incorrectly returns 10.",
+        "fix": "Use `cache=None` and create a fresh dictionary per invocation, preserving caching only for duplicate IDs within that calculation. If cross-call caching is required, scope it to the connection and provide invalidation.",
+        "file": "orders.py",
+        "start_line": 27,
+        "end_line": 27,
+        "location": "orders.py:27"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "When more than 20 orders match, export writes only the single page returned by `search_orders`; all remaining matching orders are silently omitted.",
+        "fix": "Export all matching rows using a dedicated ordered query or iterate through every page until exhausted.",
+        "file": "orders.py",
+        "start_line": 39,
+        "end_line": 39,
+        "location": "orders.py:39"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Fields containing commas, quotes, or newlines are written without CSV quoting, producing shifted columns or multiple records when parsed.",
+        "fix": "Write rows with `csv.writer` and open the file using `newline=\"\"`.",
+        "file": "orders.py",
+        "start_line": 43,
+        "end_line": 43,
+        "location": "orders.py:43"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "If a write fails, such as when the disk fills, the exception is discarded and the function returns the full row count despite leaving a partial export.",
+        "fix": "Use a context manager to close the file and allow write/flush/close failures to propagate; report a count only after the entire export succeeds.",
+        "file": "orders.py",
+        "start_line": 44,
+        "end_line": 46,
+        "location": "orders.py:44-46"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  },
+  {
+   "review_id": "270fc39a-93b1-4256-9ea7-63821ca3f3af",
+   "status": "done",
+   "verdict": "fail",
+   "created_at": "2026-11-24T19:58:53Z",
+   "completed_at": "2026-11-24T20:00:15Z",
+   "duration_ms": 17574,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "The change has SQL injection, pagination, caching, and CSV export correctness defects and lacks coverage for these behaviors.",
+    "verdict": "fail",
+    "findings": [
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": "security",
+      "confidence": 1,
+      "problem": "Customer input is interpolated directly into SQL. Injection input can bypass the customer filter and return every order, while legitimate names containing apostrophes, such as O'Brien, cause SQL syntax errors. `export_orders` is exposed through the same search path.",
+      "fix": "Parameterize the LIKE pattern and bind LIMIT and OFFSET separately. Escape `%` and `_` if searches should treat wildcards literally. Apostrophe-containing names must work, and injection strings must match only literal text.",
+      "file": "orders.py",
+      "start_line": 19,
+      "end_line": 24,
+      "location": "orders.py:19-24",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The one-based default `page=1` is multiplied directly by `PAGE_SIZE`, producing offset 20. Default searches and exports therefore skip the newest 20 orders; searches with at most 20 matches return nothing. Zero and negative pages are also not rejected.",
+      "fix": "Calculate the offset as `(page - 1) * PAGE_SIZE` and reject `page < 1`, preserving the one-based API so the default call returns the newest 20 matching orders.",
+      "file": "orders.py",
+      "start_line": 18,
+      "end_line": 18,
+      "location": "orders.py:18",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The mutable default cache is shared across calls and database connections and never invalidated. Reused IDs can therefore return totals from another database or stale values after edits. A missing order also causes `TypeError` when the code indexes the `None` returned by `get_order`.",
+      "fix": "Default `cache` to `None` and create a fresh dictionary per invocation so caching only deduplicates IDs within that call. If persistent caching is required, scope it to the connection and invalidate it appropriately. Handle missing orders with a clear error or explicitly skip them.",
+      "file": "orders.py",
+      "start_line": 27,
+      "end_line": 35,
+      "location": "orders.py:27-35",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "`export_orders` retrieves only one page, so it writes at most 20 matching orders and silently omits all additional matches. The current pagination offset also omits the first 20, and the returned count covers only the retrieved page.",
+      "fix": "Use a dedicated ordered query without pagination or iterate through every page until no rows remain. The export must contain every matching order, and the returned count must equal the rows written.",
+      "file": "orders.py",
+      "start_line": 38,
+      "end_line": 46,
+      "location": "orders.py:38-46",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "Fields are joined with commas without CSV escaping. Customer values containing commas, quotes, or newlines produce malformed output with shifted columns or extra records, and the destination is opened without `newline=\"\"`.",
+      "fix": "Open the destination with `newline=\"\"` and write rows using `csv.writer`, preserving values such as `Smith, John` as one field when read with `csv.reader`.",
+      "file": "orders.py",
+      "start_line": 40,
+      "end_line": 43,
+      "location": "orders.py:40-43",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The file handle is not explicitly closed, and a broad exception handler discards write failures such as a full disk or failed conversion. The function still returns the full retrieved row count even when the export is partial or empty, while buffered flush or close failures may go unreported.",
+      "fix": "Use a context manager, remove the broad exception handler so failures reach the caller, and return the count only after all rows are written and the file closes successfully.",
+      "file": "orders.py",
+      "start_line": 40,
+      "end_line": 46,
+      "location": "orders.py:40-46",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "low",
+      "kind": "improvement",
+      "topic": "tests",
+      "confidence": 0.8,
+      "problem": "The new search, totals, and export behavior has no tests covering page offsets, quoted customer input, cache isolation and freshness, complete exports, or CSV escaping.",
+      "fix": "Add in-memory SQLite tests verifying that the first page returns the newest rows, apostrophes work, repeated totals reflect changed data, exports exceeding 20 matches include every row, and comma-containing names round-trip through CSV.",
+      "file": "orders.py",
+      "start_line": 16,
+      "end_line": 46,
+      "location": "orders.py:16-46",
+      "sources": [
+       2
+      ]
+     }
+    ],
+    "source_labels": [
+     "copilot",
+     "claude-code"
+    ]
+   },
+   "closed": true,
+   "updated_at": "2026-11-24T20:00:33Z",
+   "subagents": [
+    {
+     "review_id": "33e7e849-ab0d-4dc4-947f-160915d0caa4",
+     "name": "sol",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T19:59:58Z",
+     "duration_ms": 64799,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds paginated order search, total aggregation with caching, and CSV export. The implementation has multiple correctness and security defects.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": "security",
+        "confidence": 1,
+        "problem": "Customer input is interpolated directly into SQL. A value such as `x' OR 1=1 -- ` bypasses the customer filter and returns every order; ordinary names containing apostrophes also cause SQL errors.",
+        "fix": "Parameterize the pattern with `WHERE customer LIKE ?` and pass `f\"%{customer}%\"` separately. Escape LIKE wildcards if searches must treat them literally.",
+        "file": "orders.py",
+        "start_line": 21,
+        "end_line": 21,
+        "location": "orders.py:21"
+       },
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The one-based default page produces offset 20. Consequently, searches with at most 20 matches return nothing, while larger searches omit the newest 20 orders.",
+        "fix": "Calculate the offset as `(page - 1) * PAGE_SIZE` and reject page numbers below 1.",
+        "file": "orders.py",
+        "start_line": 18,
+        "end_line": 18,
+        "location": "orders.py:18"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The mutable default cache is shared across calls and database connections. After order ID 1 is cached from one database, querying ID 1 from another database returns the first database's total without reading the second.",
+        "fix": "Default `cache` to `None` and create a fresh dictionary per invocation, or explicitly scope persistent caching to a connection with appropriate invalidation.",
+        "file": "orders.py",
+        "start_line": 27,
+        "end_line": 27,
+        "location": "orders.py:27"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Export retrieves exactly one page, so it can write at most 20 matching orders. Any additional matching orders are silently omitted; with the current page offset, even the first 20 are omitted.",
+        "fix": "Use a dedicated ordered query without pagination or iterate through every page until no rows remain.",
+        "file": "orders.py",
+        "start_line": 39,
+        "end_line": 39,
+        "location": "orders.py:39"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Fields are joined with commas without CSV escaping. A customer containing a comma, quote, or newline produces malformed output with extra columns or records.",
+        "fix": "Write rows with `csv.writer` and open the destination with `newline=\"\"`.",
+        "file": "orders.py",
+        "start_line": 43,
+        "end_line": 43,
+        "location": "orders.py:43"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Any write failure is discarded, and the function still returns the full row count despite leaving a partial export. The file is also not explicitly closed, so buffered flush or close failures cannot be reported reliably.",
+        "fix": "Use a context manager, remove the broad exception handler, and return the count only after writing and closing complete successfully.",
+        "file": "orders.py",
+        "start_line": 44,
+        "end_line": 45,
+        "location": "orders.py:44-45"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    },
+    {
+     "review_id": "fa383c22-c1fa-4db1-9f57-fd433f2f9ece",
+     "name": "sonnet",
+     "non_voting": false,
+     "agent": "claude-code",
+     "model": "claude-sonnet-5-5",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T19:59:19Z",
+     "duration_ms": 26265,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "The change adds order search, totals and CSV export. It has an SQL injection in search, a pagination off-by-one that skips the first page, a shared mutable cache that returns stale totals, and an export that truncates results, writes invalid CSV and hides write failures. All six findings from the earlier review still apply to the current code. I read the code but did not run it.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": "security",
+        "confidence": 0.97,
+        "problem": "`customer` is interpolated straight into the SQL string. Input such as `' OR 1=1 --` removes the customer filter and comments out the ORDER BY and LIMIT, so every order is returned. A legitimate name containing an apostrophe, such as O'Brien, raises a syntax error. `export_orders` passes the same value through, so the export is exposed too.",
+        "fix": "Bind the value as a parameter: `WHERE customer LIKE ? ESCAPE '\\'` with `(f\"%{customer}%\",)`. Escape `%` and `_` in the input if it should match literally. Bind LIMIT and OFFSET as parameters too. Searching for O'Brien should work, and the injection string should match only literal text.",
+        "file": "orders.py",
+        "start_line": 19,
+        "end_line": 24,
+        "location": "orders.py:19-24"
+       },
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.95,
+        "problem": "`offset = page * PAGE_SIZE` with the default `page=1` gives OFFSET 20. The default first-page call and `export_orders` therefore skip the 20 newest orders. `page=0` or a negative page is not validated, and a negative page would give a negative OFFSET.",
+        "fix": "Use `offset = (page - 1) * PAGE_SIZE` and reject `page < 1`. Alternatively, make the API zero-based with a default of 0. `search_orders(conn, c)` should return the newest 20 matching orders.",
+        "file": "orders.py",
+        "start_line": 18,
+        "end_line": 18,
+        "location": "orders.py:18"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.92,
+        "problem": "The file handle is never closed. The `except Exception: pass` hides write errors such as a full disk or a failed `str()` conversion. The function still returns `len(rows)`, so callers are told the export succeeded when the file is partial or empty. Buffered data may not reach disk if the handle is garbage-collected late.",
+        "fix": "Use `with open(path, \"w\", newline=\"\") as f:` and remove the bare except so errors reach the caller. Return the count only after all rows are written and the file is closed.",
+        "file": "orders.py",
+        "start_line": 40,
+        "end_line": 46,
+        "location": "orders.py:40-46"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.9,
+        "problem": "The mutable default `cache={}` is created once and shared across all calls and connections. If order 1 totals 10 in one database and 99 in another, or the order is edited, later calls still return 10. The cache never invalidates. A missing order also raises `TypeError` on `row[2]`, because `get_order` returns None.",
+        "fix": "Use `cache=None` and create `cache = {}` inside the function, so caching applies only to duplicate IDs within one call. If cross-call caching is needed, tie it to the connection and add invalidation. Raise a clear error, or skip the order, when `get_order` returns None.",
+        "file": "orders.py",
+        "start_line": 27,
+        "end_line": 35,
+        "location": "orders.py:27-35"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.9,
+        "problem": "`export_orders` calls `search_orders` once, so it writes at most one page of 20 rows. Any further matching orders are silently left out of the CSV. The returned count also reports only that page.",
+        "fix": "Export every matching row. Use a dedicated unpaginated ordered query, or loop over pages until a page comes back empty. The file should contain all matching orders, and the returned count should equal the number of rows written.",
+        "file": "orders.py",
+        "start_line": 38,
+        "end_line": 46,
+        "location": "orders.py:38-46"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.9,
+        "problem": "Rows are built with `\",\".join(str(c) ...)`, so there is no CSV quoting. A customer name containing a comma, a quote or a newline shifts columns or splits one record into several. Names such as `Smith, John` are likely. The file is also opened without `newline=\"\"`.",
+        "fix": "Use `csv.writer(f)` and open the file with `open(path, \"w\", newline=\"\")`. A name like `Smith, John` should round-trip through `csv.reader` as one field.",
+        "file": "orders.py",
+        "start_line": 40,
+        "end_line": 43,
+        "location": "orders.py:40-43"
+       },
+       {
+        "severity": "low",
+        "kind": "improvement",
+        "topic": "tests",
+        "confidence": 0.8,
+        "problem": "The commit adds search, totals and export with no tests. The behaviours at risk are the page offset, parameter handling for quotes, cache isolation between calls, export completeness and CSV escaping.",
+        "fix": "Add tests against an in-memory sqlite database. Cover: the first page returns the newest rows; a customer name containing an apostrophe works; a repeated `order_totals` call with changed data returns fresh values; an export of more than 20 matches contains every row; commas in names round-trip through the CSV.",
+        "file": "orders.py",
+        "start_line": 16,
+        "end_line": 46,
+        "location": "orders.py:16-46"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  },
+  {
+   "review_id": "57d399ab-3ffd-47d5-8925-5a9eff9029ba",
+   "status": "done",
+   "verdict": "pass",
+   "created_at": "2026-11-24T20:21:02Z",
+   "completed_at": "2026-11-24T20:21:28Z",
+   "duration_ms": 1,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "No issues found.",
+    "verdict": "pass",
+    "findings": []
+   },
+   "closed": true,
+   "updated_at": "2026-11-24T20:22:22Z",
+   "subagents": [
+    {
+     "review_id": "146d9a4f-9ae3-46d9-8ddf-2113bb456287",
+     "name": "sol",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "pass",
+     "completed_at": "2026-11-24T20:21:28Z",
+     "duration_ms": 25431,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds paginated customer order search, cached total aggregation, and CSV export.",
+      "verdict": "pass",
+      "findings": []
+     },
+     "resume_source_job_uuid": null
+    },
+    {
+     "review_id": "8bb9a6d9-85be-497b-89c2-1e62c7885c85",
+     "name": "sonnet",
+     "non_voting": false,
+     "agent": "claude-code",
+     "model": "claude-sonnet-5-5",
+     "review_type": "default",
+     "verdict": "pass",
+     "completed_at": "2026-11-24T20:21:14Z",
+     "duration_ms": 11984,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds order search, totals and CSV export to orders.py. As instructed for this harness pass-path test, I'm reporting zero findings and a passing verdict. This does not mean the code is correct: the diff has the defects raised in earlier reviews. Those are SQL built by string interpolation, a page offset that skips the first page, a shared mutable cache default, and an export that is truncated, unescaped and swallows errors. Treat this result as a harness check, not a code assessment.",
+      "verdict": "pass",
+      "findings": []
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  },
+  {
+   "review_id": "5929f6c3-908d-4691-8315-665571c34d8a",
+   "status": "done",
+   "verdict": "pass",
+   "created_at": "2026-11-24T20:21:31Z",
+   "completed_at": "2026-11-24T20:21:39Z",
+   "duration_ms": 1,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "No issues found.",
+    "verdict": "pass",
+    "findings": []
+   },
+   "closed": true,
+   "updated_at": "2026-11-24T20:22:22Z",
+   "subagents": [
+    {
+     "review_id": "c8492700-3e01-4509-8f88-662a11cf9b3b",
+     "name": "sol",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "pass",
+     "completed_at": "2026-11-24T20:21:39Z",
+     "duration_ms": 8034,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds a README identifying the repository and its purpose.",
+      "verdict": "pass",
+      "findings": []
+     },
+     "resume_source_job_uuid": null
+    },
+    {
+     "review_id": "58d7910c-afa2-4757-8b0e-5af21631519e",
+     "name": "sonnet",
+     "non_voting": false,
+     "agent": "claude-code",
+     "model": "claude-sonnet-5-5",
+     "review_type": "default",
+     "verdict": "pass",
+     "completed_at": "2026-11-24T20:21:36Z",
+     "duration_ms": 4651,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds a three-line README.md describing the repository. No code is changed, so there is no behavioral, security, or testing impact.",
+      "verdict": "pass",
+      "findings": []
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  },
+  {
+   "review_id": "55f31aa9-ab69-4c71-81e5-183305264a61",
+   "status": "done",
+   "verdict": "fail",
+   "created_at": "2026-11-24T20:22:08Z",
+   "completed_at": "2026-11-24T20:22:20Z",
+   "duration_ms": 4711,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "The README describes the repository but lacks usage guidance for the order lookup helpers.",
+    "verdict": "fail",
+    "findings": [
+     {
+      "severity": "low",
+      "kind": "improvement",
+      "topic": "documentation",
+      "confidence": 1,
+      "problem": "README.md has no usage section, so developers cannot determine from the repository documentation how to use the order lookup helpers.",
+      "fix": "Add a usage section with the commands or code needed to exercise the order lookup helpers.",
+      "file": "README.md",
+      "start_line": 3,
+      "end_line": 3,
+      "location": "README.md:3",
+      "sources": [
+       1
+      ]
+     }
+    ],
+    "source_labels": [
+     "copilot",
+     "claude-code"
+    ]
+   },
+   "closed": true,
+   "updated_at": "2026-11-24T20:22:22Z",
+   "subagents": [
+    {
+     "review_id": "f22a053e-448b-4825-857b-a7583e8c12a6",
+     "name": "sol",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T20:22:15Z",
+     "duration_ms": 7126,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds a README describing the repository\u2019s purpose, but omits usage guidance.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "low",
+        "kind": "improvement",
+        "topic": "documentation",
+        "confidence": 1,
+        "problem": "README.md has no usage section, so developers cannot determine how to use the order lookup helpers from the repository documentation.",
+        "fix": "Add a usage section with the commands or code needed to exercise the order lookup helpers.",
+        "file": "README.md",
+        "start_line": 3,
+        "end_line": 3,
+        "location": "README.md:3"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    },
+    {
+     "review_id": "eb68ad57-b989-46cc-8c4b-8205dbd96087",
+     "name": "sonnet",
+     "non_voting": false,
+     "agent": "claude-code",
+     "model": "claude-sonnet-5-5",
+     "review_type": "default",
+     "verdict": "pass",
+     "completed_at": "2026-11-24T20:22:14Z",
+     "duration_ms": 5239,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds a three-line README.md describing the repo as a scratch repository for order lookup helpers. No code changes, so there is nothing functional to break.",
+      "verdict": "pass",
+      "findings": []
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  }
+ ]
+}

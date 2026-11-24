@@ -1,0 +1,5 @@
+# roborev snapshots
+/.roborev/
+/.superpowers/
+__pycache__/
+*.egg-info/

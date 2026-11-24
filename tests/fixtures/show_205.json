@@ -1,0 +1,203 @@
+{
+ "web_url": "",
+ "id": 203,
+ "job_id": 205,
+ "agent": "copilot",
+ "created_at": "2026-11-24T20:00:15Z",
+ "closed": true,
+ "uuid": "270fc39a-93b1-4256-9ea7-63821ca3f3af",
+ "verdict_bool": 0,
+ "structured_output": {
+  "source_labels": [
+   "copilot",
+   "claude-code"
+  ],
+  "schema_version": 3,
+  "summary": "The change has SQL injection, pagination, caching, and CSV export correctness defects and lacks coverage for these behaviors.",
+  "verdict": "fail",
+  "findings": [
+   {
+    "end_line": 24,
+    "location": "orders.py:19-24",
+    "sources": [
+     1,
+     2
+    ],
+    "topic": "security",
+    "problem": "Customer input is interpolated directly into SQL. Injection input can bypass the customer filter and return every order, while legitimate names containing apostrophes, such as O'Brien, cause SQL syntax errors. `export_orders` is exposed through the same search path.",
+    "start_line": 19,
+    "kind": "defect",
+    "confidence": 1,
+    "file": "orders.py",
+    "severity": "high",
+    "fix": "Parameterize the LIKE pattern and bind LIMIT and OFFSET separately. Escape `%` and `_` if searches should treat wildcards literally. Apostrophe-containing names must work, and injection strings must match only literal text."
+   },
+   {
+    "topic": null,
+    "file": "orders.py",
+    "sources": [
+     1,
+     2
+    ],
+    "kind": "defect",
+    "problem": "The one-based default `page=1` is multiplied directly by `PAGE_SIZE`, producing offset 20. Default searches and exports therefore skip the newest 20 orders; searches with at most 20 matches return nothing. Zero and negative pages are also not rejected.",
+    "end_line": 18,
+    "severity": "high",
+    "confidence": 1,
+    "fix": "Calculate the offset as `(page - 1) * PAGE_SIZE` and reject `page < 1`, preserving the one-based API so the default call returns the newest 20 matching orders.",
+    "start_line": 18,
+    "location": "orders.py:18"
+   },
+   {
+    "confidence": 1,
+    "problem": "The mutable default cache is shared across calls and database connections and never invalidated. Reused IDs can therefore return totals from another database or stale values after edits. A missing order also causes `TypeError` when the code indexes the `None` returned by `get_order`.",
+    "fix": "Default `cache` to `None` and create a fresh dictionary per invocation so caching only deduplicates IDs within that call. If persistent caching is required, scope it to the connection and invalidate it appropriately. Handle missing orders with a clear error or explicitly skip them.",
+    "end_line": 35,
+    "location": "orders.py:27-35",
+    "kind": "defect",
+    "sources": [
+     1,
+     2
+    ],
+    "topic": null,
+    "file": "orders.py",
+    "start_line": 27,
+    "severity": "medium"
+   },
+   {
+    "end_line": 46,
+    "problem": "`export_orders` retrieves only one page, so it writes at most 20 matching orders and silently omits all additional matches. The current pagination offset also omits the first 20, and the returned count covers only the retrieved page.",
+    "sources": [
+     1,
+     2
+    ],
+    "kind": "defect",
+    "topic": null,
+    "location": "orders.py:38-46",
+    "severity": "medium",
+    "confidence": 1,
+    "fix": "Use a dedicated ordered query without pagination or iterate through every page until no rows remain. The export must contain every matching order, and the returned count must equal the rows written.",
+    "file": "orders.py",
+    "start_line": 38
+   },
+   {
+    "location": "orders.py:40-43",
+    "file": "orders.py",
+    "sources": [
+     1,
+     2
+    ],
+    "severity": "medium",
+    "kind": "defect",
+    "topic": null,
+    "confidence": 1,
+    "problem": "Fields are joined with commas without CSV escaping. Customer values containing commas, quotes, or newlines produce malformed output with shifted columns or extra records, and the destination is opened without `newline=\"\"`.",
+    "fix": "Open the destination with `newline=\"\"` and write rows using `csv.writer`, preserving values such as `Smith, John` as one field when read with `csv.reader`.",
+    "start_line": 40,
+    "end_line": 43
+   },
+   {
+    "severity": "medium",
+    "confidence": 1,
+    "problem": "The file handle is not explicitly closed, and a broad exception handler discards write failures such as a full disk or failed conversion. The function still returns the full retrieved row count even when the export is partial or empty, while buffered flush or close failures may go unreported.",
+    "fix": "Use a context manager, remove the broad exception handler so failures reach the caller, and return the count only after all rows are written and the file closes successfully.",
+    "start_line": 40,
+    "kind": "defect",
+    "location": "orders.py:40-46",
+    "sources": [
+     1,
+     2
+    ],
+    "topic": null,
+    "file": "orders.py",
+    "end_line": 46
+   },
+   {
+    "start_line": 16,
+    "end_line": 46,
+    "location": "orders.py:16-46",
+    "file": "orders.py",
+    "severity": "low",
+    "kind": "improvement",
+    "topic": "tests",
+    "confidence": 0.8,
+    "fix": "Add in-memory SQLite tests verifying that the first page returns the newest rows, apostrophes work, repeated totals reflect changed data, exports exceeding 20 matches include every row, and comma-containing names round-trip through CSV.",
+    "sources": [
+     2
+    ],
+    "problem": "The new search, totals, and export behavior has no tests covering page offsets, quoted customer input, cache isolation and freshness, complete exports, or CSV escaping."
+   }
+  ]
+ },
+ "job": {
+  "web_url": "",
+  "id": 205,
+  "repo_id": 5,
+  "commit_id": 147,
+  "git_ref": "a81b1595ca7b7802010af347df5a1bb6902cf97b",
+  "branch": "main",
+  "session_id": "",
+  "agent": "copilot",
+  "model": "gpt-5.6-sol",
+  "reasoning": "standard",
+  "job_type": "synthesis",
+  "status": "done",
+  "enqueued_at": "2026-11-24T19:58:53Z",
+  "started_at": "2026-11-24T19:59:58.075844Z",
+  "finished_at": "2026-11-24T20:00:15.650136Z",
+  "worker_id": "",
+  "retry_count": 0,
+  "agentic": false,
+  "prompt_prebuilt": false,
+  "patch_id": "5d993b332912fd23c323a946f733ac4ff97c31af",
+  "command_line": "",
+  "panel_run_uuid": "77bdbced-92f5-4823-aa4b-96fef2bdd47c",
+  "panel_role": "synthesis",
+  "panel_name": "compare",
+  "panel_member_index": 0,
+  "non_voting": false,
+  "claim_blocked": false,
+  "uuid": "e35d3b77-27d2-4fbd-afb0-57acb8891697",
+  "source_machine_id": "",
+  "repo_path": "/scratch/panel-sample",
+  "repo_name": "panel-sample",
+  "commit_subject": "Add order search, totals and CSV export",
+  "verdict": "F"
+ },
+ "comments": [
+  {
+   "id": 56,
+   "job_id": 205,
+   "responder": "sample-cleanup",
+   "response": "Throwaway sample run for inspecting panel output; no action needed.",
+   "source": "local",
+   "created_at": "2026-11-24T15:00:33-05:00",
+   "uuid": "19d7252d-797a-4eeb-8f42-b3c118f12a5f"
+  }
+ ],
+ "panel": {
+  "run_uuid": "77bdbced-92f5-4823-aa4b-96fef2bdd47c",
+  "name": "compare",
+  "synthesis_job_id": 205,
+  "members": [
+   {
+    "job_id": 203,
+    "name": "sol",
+    "agent": "copilot",
+    "review_type": "default",
+    "status": "done",
+    "verdict": "F",
+    "non_voting": false
+   },
+   {
+    "job_id": 204,
+    "name": "sonnet",
+    "agent": "claude-code",
+    "review_type": "default",
+    "status": "done",
+    "verdict": "F",
+    "non_voting": false
+   }
+  ]
+ }
+}

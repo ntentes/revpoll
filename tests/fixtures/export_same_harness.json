@@ -1,0 +1,450 @@
+{
+ "schema_version": 2,
+ "tool": "roborev",
+ "tool_version": "v0.75.0",
+ "generated_at": "2026-11-24T22:19:13Z",
+ "database_id": "",
+ "profile": "content",
+ "window": {
+  "field": "completed_at",
+  "since": "2026-11-24T00:00:00Z",
+  "until": null
+ },
+ "truncated": false,
+ "next_cursor": "",
+ "reviews": [
+  {
+   "review_id": "688d8d93-f9d9-4f81-b9e5-28c8ff66bd08",
+   "status": "done",
+   "verdict": "fail",
+   "created_at": "2026-11-24T22:15:30Z",
+   "completed_at": "2026-11-24T22:19:02Z",
+   "duration_ms": 17773,
+   "project": "panel-sample",
+   "repo": "/scratch/panel-sample",
+   "branch": "main",
+   "commit_sha": null,
+   "pr_number": null,
+   "pr_url": null,
+   "agent": "copilot",
+   "model": "gpt-5.6-sol",
+   "cost": {
+    "tokens_in": null,
+    "tokens_out": null,
+    "usd": null
+   },
+   "document": {
+    "schema_version": 3,
+    "summary": "Inventory helpers contain data-loss and correctness defects affecting saves, merges, validation, pricing, staleness, thresholds, and mover rankings.",
+    "verdict": "fail",
+    "findings": [
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "Saving over an existing inventory opens the destination with \"w\" before serialization completes. Non-serializable data truncates the previous snapshot, while a mid-write I/O failure can leave partial JSON; returning false does not prevent this data loss.",
+      "fix": "Serialize first, write to a temporary sibling file, and atomically replace the destination only after successful serialization and writing. Preserve the previous snapshot and clean up the temporary file on failure.",
+      "file": "inventory.py",
+      "start_line": 41,
+      "end_line": 42,
+      "location": "inventory.py:41-42",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "high",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "The default `seen` list persists across independent calls, so a SKU processed previously is silently skipped and its quantity is not merged in later updates.",
+      "fix": "Default `seen` to `None` and allocate fresh state per call, while preserving cross-call deduplication when callers explicitly provide shared state; alternatively remove it if per-mapping key uniqueness is sufficient.",
+      "file": "inventory.py",
+      "start_line": 22,
+      "end_line": 22,
+      "location": "inventory.py:22",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "`datetime.now()` is evaluated when the function is defined, so calls omitting `now` continue using the process startup time and can report newly stale records as fresh.",
+      "fix": "Default `now` to `None` and evaluate `datetime.now()` inside each call, while preserving explicit clock injection.",
+      "file": "inventory.py",
+      "start_line": 35,
+      "end_line": 36,
+      "location": "inventory.py:35-36",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "Prefix-only SKU matching accepts malformed values with extra digits or arbitrary trailing text, such as `ABC-12345` or `ABC-1234junk`.",
+      "fix": "Require the entire input to match with `SKU_PATTERN.fullmatch(sku)`.",
+      "file": "inventory.py",
+      "start_line": 14,
+      "end_line": 14,
+      "location": "inventory.py:14",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "A SKU whose quantity equals the threshold is omitted despite the documented contract to return quantities at or below the threshold.",
+      "fix": "Use `qty <= threshold` and cover the equality boundary.",
+      "file": "inventory.py",
+      "start_line": 19,
+      "end_line": 19,
+      "location": "inventory.py:19",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "Exact floating-point equality rejects prices that mathematically match the implemented 10% adjustment because multiplication can produce values such as `110.00000000000001`.",
+      "fix": "Preserve the adjustment while comparing at defined monetary precision using integer minor units or decimal arithmetic and currency rounding; an appropriately bounded tolerance may be used if float inputs must remain supported.",
+      "file": "inventory.py",
+      "start_line": 32,
+      "end_line": 32,
+      "location": "inventory.py:32",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 1,
+      "problem": "A bare `except` converts `KeyboardInterrupt` and `SystemExit` during serialization or writing into an ordinary false result, suppressing cancellation and process exit.",
+      "fix": "Catch only expected serialization and I/O failures, preserving normal save-failure reporting while allowing cancellation and process-exit exceptions to propagate.",
+      "file": "inventory.py",
+      "start_line": 43,
+      "end_line": 44,
+      "location": "inventory.py:43-44",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "medium",
+      "kind": "defect",
+      "topic": null,
+      "confidence": 0.99,
+      "problem": "`top_movers` sorts quantities ascending before taking the first `n`, returning the smallest movements and excluding the largest.",
+      "fix": "Sort the intended movement metric in descending order before taking the first `n` entries.",
+      "file": "inventory.py",
+      "start_line": 49,
+      "end_line": 50,
+      "location": "inventory.py:49-50",
+      "sources": [
+       1,
+       2
+      ]
+     },
+     {
+      "severity": "low",
+      "kind": "improvement",
+      "topic": "design",
+      "confidence": 1,
+      "problem": "The commit tracks a Python 3.14 bytecode cache for `orders.py`, creating platform-specific binary churn unrelated to the source change.",
+      "fix": "Remove the `.pyc` file and ignore `__pycache__/` and `*.pyc`.",
+      "file": "__pycache__/orders.cpython-314.pyc",
+      "start_line": null,
+      "end_line": null,
+      "location": "__pycache__/orders.cpython-314.pyc",
+      "sources": [
+       1
+      ]
+     }
+    ],
+    "source_labels": [
+     "copilot",
+     "copilot"
+    ]
+   },
+   "closed": false,
+   "updated_at": "2026-11-24T22:19:02Z",
+   "subagents": [
+    {
+     "review_id": "cd0669f1-6837-40ed-adc8-fd4e89c3386c",
+     "name": "one",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-5.6-sol",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T22:17:26Z",
+     "duration_ms": 115621,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds inventory helpers and updates review-panel configuration, but several helpers return incorrect results or can lose existing inventory data.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "When `levels` contains a non-JSON-serializable value and `path` already exists, opening it with `\"w\"` truncates the existing inventory before `json.dumps` raises. The function returns `False`, but the previous data has already been lost.",
+        "fix": "Serialize before opening the destination, then write to a temporary file and atomically replace the target only after successful serialization and writing.",
+        "file": "inventory.py",
+        "start_line": 41,
+        "end_line": 42,
+        "location": "inventory.py:41-42"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The default `seen` list persists across calls. After one call processes a SKU, any later independent call using the default silently skips that SKU and fails to merge its quantity.",
+        "fix": "Use `seen=None` and create per-call state, or remove `seen` because dictionary keys are already unique within each update mapping.",
+        "file": "inventory.py",
+        "start_line": 22,
+        "end_line": 22,
+        "location": "inventory.py:22"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "`datetime.now()` is evaluated once at import. In a long-running warehouse process, calls that omit `now` continue comparing against the startup time, causing newly stale records to be reported as fresh.",
+        "fix": "Default `now` to `None` and evaluate `datetime.now()` inside each call, while preserving explicit clock injection for tests and callers.",
+        "file": "inventory.py",
+        "start_line": 35,
+        "end_line": 36,
+        "location": "inventory.py:35-36"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "A SKU whose quantity equals the threshold is omitted even though the documented contract says to return SKUs at or below the threshold.",
+        "fix": "Change the comparison to `qty <= threshold` and cover the equality boundary.",
+        "file": "inventory.py",
+        "start_line": 19,
+        "end_line": 19,
+        "location": "inventory.py:19"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Prefix matching accepts malformed values such as `ABC-1234junk` as valid SKUs.",
+        "fix": "Require the entire input to match, for example with `SKU_PATTERN.fullmatch(sku)`.",
+        "file": "inventory.py",
+        "start_line": 14,
+        "end_line": 14,
+        "location": "inventory.py:14"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.99,
+        "problem": "A `KeyboardInterrupt` or `SystemExit` raised while saving is caught by the bare `except`, so shutdown or cancellation is ignored and converted into an ordinary `False` result.",
+        "fix": "Catch only expected serialization and I/O exceptions while allowing process-control exceptions to propagate.",
+        "file": "inventory.py",
+        "start_line": 43,
+        "end_line": 44,
+        "location": "inventory.py:43-44"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.98,
+        "problem": "Exact floating-point equality rejects mathematically matching prices; for example, `price_matches(0.1, 0.11)` returns `False` because `0.1 * 1.1` is represented as `0.11000000000000001`.",
+        "fix": "Represent currency as integer minor units or `Decimal` and apply the required currency rounding before comparison.",
+        "file": "inventory.py",
+        "start_line": 32,
+        "end_line": 32,
+        "location": "inventory.py:32"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.97,
+        "problem": "For quantities `[2, 10, 5]` and `n=2`, `top_movers` returns quantities `[2, 5]`; ascending sorting selects the bottom movers rather than the highest quantities.",
+        "fix": "Sort the intended movement metric descending, such as `sorted(..., key=..., reverse=True)`, before taking the first `n` entries.",
+        "file": "inventory.py",
+        "start_line": 49,
+        "end_line": 50,
+        "location": "inventory.py:49-50"
+       },
+       {
+        "severity": "low",
+        "kind": "improvement",
+        "topic": "design",
+        "confidence": 1,
+        "problem": "The commit tracks a Python 3.14 bytecode cache for `orders.py`, creating platform-specific binary churn unrelated to the source change.",
+        "fix": "Remove the `.pyc` file and ignore `__pycache__/` and `*.pyc`.",
+        "file": "__pycache__/orders.cpython-314.pyc",
+        "start_line": null,
+        "end_line": null,
+        "location": "__pycache__/orders.cpython-314.pyc"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    },
+    {
+     "review_id": "b909debc-ce85-4e1b-aa93-2eeb646f321a",
+     "name": "two",
+     "non_voting": false,
+     "agent": "copilot",
+     "model": "gpt-6-astra",
+     "review_type": "default",
+     "verdict": "fail",
+     "completed_at": "2026-11-24T22:18:44Z",
+     "duration_ms": 193434,
+     "cost": {
+      "tokens_in": null,
+      "tokens_out": null,
+      "usd": null
+     },
+     "document": {
+      "schema_version": 3,
+      "summary": "Adds inventory helpers and reconfigures the review panel. Several helpers have reproducible persistence and correctness defects.",
+      "verdict": "fail",
+      "findings": [
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "Saving over an existing file truncates it before serialization succeeds. A serialization failure leaves the previous stock snapshot empty; a mid-write I/O failure leaves partial JSON. Returning False does not undo this data loss.",
+        "fix": "Serialize first, write to a temporary sibling file, and atomically replace the destination after successful completion. On failure, preserve the previous snapshot and clean up the temporary file.",
+        "file": "inventory.py",
+        "start_line": 41,
+        "end_line": 42,
+        "location": "inventory.py:41-42"
+       },
+       {
+        "severity": "high",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "The default seen list persists across calls. After merge_counts({}, {'ABC-1234': 4}), an independent merge_counts({}, {'ABC-1234': 7}) returns {} because the SKU remains marked as seen. Subsequent inventory updates are silently discarded.",
+        "fix": "Default seen to None and allocate fresh state per call. Preserve cross-call deduplication only when the caller explicitly supplies shared state.",
+        "file": "inventory.py",
+        "start_line": 22,
+        "end_line": 22,
+        "location": "inventory.py:22"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "datetime.now() is evaluated once when the function is defined. Calls omitting now never advance their reference time: under a controlled clock, a timestamp fresh at import still returns False nine days later.",
+        "fix": "Default now to None and obtain datetime.now() inside each call, while preserving explicitly supplied timestamps.",
+        "file": "inventory.py",
+        "start_line": 35,
+        "end_line": 35,
+        "location": "inventory.py:35"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "is_valid_sku('ABC-12345') returns True because match only validates the prefix. Extra digits or arbitrary trailing text therefore pass SKU validation.",
+        "fix": "Use SKU_PATTERN.fullmatch(sku) so the entire input must satisfy the existing SKU pattern.",
+        "file": "inventory.py",
+        "start_line": 14,
+        "end_line": 14,
+        "location": "inventory.py:14"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "A SKU with quantity 10 is omitted at the default threshold, despite the documented promise to return quantities at or below the threshold. Exact-boundary stock is therefore excluded from reordering.",
+        "fix": "Use qty <= threshold and cover the exact-threshold case.",
+        "file": "inventory.py",
+        "start_line": 19,
+        "end_line": 19,
+        "location": "inventory.py:19"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "price_matches(100.0, 110.0) returns False: multiplying by 1.1 produces 110.00000000000001. Ordinary prices matching the implemented 10% adjustment are rejected because of floating-point representation error.",
+        "fix": "Preserve the adjustment but compare using defined monetary precision with decimal arithmetic, or an appropriately bounded tolerance for float inputs.",
+        "file": "inventory.py",
+        "start_line": 32,
+        "end_line": 32,
+        "location": "inventory.py:32"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 1,
+        "problem": "A KeyboardInterrupt during serialization or writing is swallowed and converted to False. Consequently, Ctrl-C during a slow save does not propagate cancellation; SystemExit is also suppressed.",
+        "fix": "Catch ordinary exceptions or specific serialization/I/O errors rather than using a bare except. Preserve normal save-failure reporting while allowing cancellation and process-exit exceptions to propagate.",
+        "file": "inventory.py",
+        "start_line": 43,
+        "end_line": 44,
+        "location": "inventory.py:43-44"
+       },
+       {
+        "severity": "medium",
+        "kind": "defect",
+        "topic": null,
+        "confidence": 0.99,
+        "problem": "For positive movement quantities [1, 100, 10] and n=2, top_movers returns quantities [1, 10]. Ascending sorting selects the smallest movements and excludes the largest.",
+        "fix": "Sort by quantity in descending order before taking the first n entries.",
+        "file": "inventory.py",
+        "start_line": 49,
+        "end_line": 50,
+        "location": "inventory.py:49-50"
+       }
+      ]
+     },
+     "resume_source_job_uuid": null
+    }
+   ],
+   "experiments": [],
+   "resume_source_job_uuid": null
+  }
+ ]
+}

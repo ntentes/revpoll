@@ -1,0 +1,3 @@
+# Reviewer used for this repository's commits.
+agent = "copilot"
+model = "gpt-6-astra"
