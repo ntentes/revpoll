@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 TIMEOUT_SECONDS = 60
+PAGE_SIZE = 200  # reviews per roborev call, so one slow export cannot use up the whole timeout
 
 Runner = Callable[[list[str]], tuple[int, str, str]]
 
@@ -68,14 +69,14 @@ class Roborev:
         return JobInfo(job_id=job_id, uuid=uuid, panel_role=job.get("panel_role") or "")
 
     def export(self, cursor: str | None = None, updated_since: str | None = None) -> ExportPage:
-        """All matching export rows, following roborev's pagination.
+        """All matching export rows, fetched a bounded page at a time.
 
         A rejected cursor (roborev exits non-zero) is dropped and the export is retried in full.
         """
         rows: list[dict] = []
         next_cursor: str | None = None
         while True:
-            argv = ["roborev", "export", "reviews"]
+            argv = ["roborev", "export", "reviews", "--limit", str(PAGE_SIZE)]
             if cursor:
                 argv += ["--cursor", cursor]
             if updated_since:
@@ -88,7 +89,11 @@ class Roborev:
                 cursor = None
                 rows = []
                 continue
-            rows.extend(data.get("reviews") or [])
+            page = data.get("reviews")
+            if not isinstance(page, list):
+                # Never read a reply without its reviews as "nothing new": that hides format drift.
+                raise RoborevError("`roborev export reviews` returned no `reviews` list")
+            rows.extend(page)
             next_cursor = data.get("next_cursor") or next_cursor
             if data.get("truncated") and data.get("next_cursor"):
                 cursor = data["next_cursor"]

@@ -46,20 +46,41 @@ class RoborevTests(unittest.TestCase):
         )
         result = Roborev(run).export(cursor="c0")
         self.assertEqual(([r["review_id"] for r in result.rows], result.next_cursor), (["a", "b"], "c2"))
-        self.assertEqual(run.calls[0], ["roborev", "export", "reviews", "--cursor", "c0"])
-        self.assertEqual(run.calls[1], ["roborev", "export", "reviews", "--cursor", "c1"])
+        self.assertEqual(run.calls[0], ["roborev", "export", "reviews", "--limit", "200", "--cursor", "c0"])
+        self.assertEqual(run.calls[1], ["roborev", "export", "reviews", "--limit", "200", "--cursor", "c1"])
 
     def test_rejected_cursor_falls_back_to_full_export(self):
         run = FakeRun([(3, "", "cursor belongs to a different database"), (0, page([]), "")])
         Roborev(run).export(cursor="stale")
-        self.assertEqual(run.calls[1], ["roborev", "export", "reviews"])
+        self.assertEqual(run.calls[1], ["roborev", "export", "reviews", "--limit", "200"])
 
     def test_updated_since_is_passed_through(self):
         run = FakeRun([(0, page([]), "")])
         Roborev(run).export(updated_since="2026-11-24T00:00:00Z")
         self.assertEqual(
-            run.calls[0], ["roborev", "export", "reviews", "--updated-since", "2026-11-24T00:00:00Z"]
+            run.calls[0],
+            ["roborev", "export", "reviews", "--limit", "200", "--updated-since", "2026-11-24T00:00:00Z"],
         )
+
+    def test_updated_since_is_kept_while_paging(self):
+        run = FakeRun(
+            [
+                (0, page([{"review_id": "a"}], truncated=True, next_cursor="c1"), ""),
+                (0, page([{"review_id": "b"}]), ""),
+            ]
+        )
+        result = Roborev(run).export(updated_since="2026-11-24T00:00:00Z")
+        self.assertEqual([r["review_id"] for r in result.rows], ["a", "b"])
+        self.assertEqual(
+            run.calls[1],
+            ["roborev", "export", "reviews", "--limit", "200", "--cursor", "c1",
+             "--updated-since", "2026-11-24T00:00:00Z"],
+        )
+
+    def test_export_without_a_reviews_list_is_an_error(self):
+        for body in ('{"truncated": false, "next_cursor": "c9"}', '{"reviews": {}, "truncated": false}'):
+            with self.assertRaisesRegex(RoborevError, "reviews"):
+                Roborev(FakeRun([(0, body, "")])).export()
 
     def test_failure_raises_with_stderr(self):
         with self.assertRaisesRegex(RoborevError, "daemon not running"):

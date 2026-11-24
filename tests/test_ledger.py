@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import pathlib
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -63,6 +64,62 @@ class LedgerTests(LedgerCase):
         fresh = Ledger(self.path)
         self.addCleanup(fresh.close)
         self.assertEqual(len(fresh.latest_verdicts(R205.uuid)), 4)
+
+
+class FirstOpenTests(unittest.TestCase):
+    def test_sessions_opening_a_new_ledger_together_all_succeed(self):
+        for _ in range(15):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / "ledger.db"
+                errors, barrier = [], threading.Barrier(4)
+
+                def open_it():
+                    barrier.wait()
+                    try:
+                        Ledger(path).close()
+                    except Exception as exc:  # noqa: BLE001 - the test reports whatever went wrong
+                        errors.append(repr(exc))
+
+                threads = [threading.Thread(target=open_it) for _ in range(4)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                self.assertEqual(errors, [])
+
+
+class BrokenStore(Ledger):
+    def upsert_review(self, review):
+        raise sqlite3.OperationalError("disk I/O error")
+
+
+class BrokenCheckpoint(Ledger):
+    def set_meta_many(self, values):
+        raise sqlite3.OperationalError("disk I/O error")
+
+
+class SyncFailureTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = pathlib.Path(self._tmp.name) / "ledger.db"
+
+    def test_unread_row_survives_a_failed_store(self):
+        good = rows("export_panel_sample.json")
+        led = BrokenStore(self.path)
+        self.addCleanup(led.close)
+        led.save_unread(good[0]["review_id"], json.dumps(good[0]), "retry")
+        with self.assertRaises(sqlite3.OperationalError):
+            sync(led, FakeRoborev())
+        self.assertEqual(len(led.unread()), 1)
+
+    def test_cursor_and_boundary_are_saved_together(self):
+        led = BrokenCheckpoint(self.path)
+        self.addCleanup(led.close)
+        with self.assertRaises(sqlite3.OperationalError):
+            sync(led, FakeRoborev(pages=[ExportPage(rows("export_panel_sample.json"), "cur1")]))
+        self.assertIsNone(led.get_meta("export_cursor"))
+        self.assertIsNone(led.get_meta("last_sync"))
 
 
 class SyncTests(LedgerCase):

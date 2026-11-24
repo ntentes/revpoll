@@ -6,6 +6,7 @@ import os
 import pathlib
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass
 
 from .model import Review, review_from_json, review_to_json
@@ -42,6 +43,8 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 """
 
+INIT_WAIT_SECONDS = 30
+
 VERDICT_COLUMNS = "review_uuid, job_id, finding, fingerprint, verdict, impact, reason, recorded_at"
 
 
@@ -72,9 +75,24 @@ class Ledger:
         # Other sessions may be writing: wait for them rather than fail.
         self._db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
         with self._lock:
-            self._db.execute("PRAGMA journal_mode=WAL")
-            self._db.executescript(SCHEMA)
-            self._db.commit()
+            self._initialise()
+
+    def _initialise(self) -> None:
+        # Switching a brand-new file to WAL does not honour the busy timeout, so two sessions
+        # creating the ledger at the same moment collide. Wait and try again.
+        deadline = time.monotonic() + INIT_WAIT_SECONDS
+        while True:
+            try:
+                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.executescript(SCHEMA)
+                self._db.commit()
+                return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) and "busy" not in str(exc):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     def close(self) -> None:
         with self._lock:
@@ -171,8 +189,12 @@ class Ledger:
         return found[0][0] if found else None
 
     def set_meta(self, key: str, value: str) -> None:
+        self.set_meta_many({key: value})
+
+    def set_meta_many(self, values: dict[str, str]) -> None:
+        """Save several values in one transaction: all of them, or none."""
         self._write(
             "INSERT INTO meta (key, value) VALUES (?, ?) "
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [(key, value)],
+            list(values.items()),
         )

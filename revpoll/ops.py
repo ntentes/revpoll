@@ -36,11 +36,11 @@ def _store_row(ledger: Ledger, row: dict) -> bool:
     except FormatError as exc:
         ledger.save_unread(key, json.dumps(row), str(exc))
         return False
+    # Store first: if storing fails, the saved row must still be there to retry.
+    if review is not None:
+        ledger.upsert_review(review)
     ledger.clear_unread(key)
-    if review is None:
-        return False
-    ledger.upsert_review(review)
-    return True
+    return review is not None
 
 
 def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> SyncResult:
@@ -64,10 +64,12 @@ def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> 
         for row in changed.rows:
             stored += _store_row(ledger, row)
 
-    # roborev returns no cursor when nothing is new; keep the one we have.
-    if new.next_cursor:
-        ledger.set_meta("export_cursor", new.next_cursor)
-    ledger.set_meta("last_sync", boundary)
+    # The cursor and the boundary are saved together: a cursor without its boundary would
+    # resume past reviews whose later changes are never asked for.
+    checkpoint = {"last_sync": boundary}
+    if new.next_cursor:  # roborev returns no cursor when nothing is new; keep the one we have
+        checkpoint["export_cursor"] = new.next_cursor
+    ledger.set_meta_many(checkpoint)
 
     skipped = [f"review {uuid}: {reason}" for uuid, _, reason in ledger.unread()]
     return SyncResult(stored=stored, skipped=skipped)
