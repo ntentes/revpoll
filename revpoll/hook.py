@@ -32,6 +32,9 @@ PREFIX_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", 
                 "builtin", "exec", "nohup", "env", "sudo"}
 TRUE_VALUES = {"1", "t", "true"}
 OTHER_DAEMON = "it belongs to another roborev daemon"
+AGENTS = ("claude-code", "codex", "copilot")
+# Names the supported harnesses give their shell tool, compared without regard to case.
+SHELL_TOOLS = {"bash", "shell", "local_shell", "exec_command", "run_shell_command"}
 
 
 @dataclass(frozen=True)
@@ -236,14 +239,41 @@ def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+def _shell_command(payload) -> str | None:
+    """The shell command in a pre-tool-use payload, whichever harness sent it.
+
+    Claude Code and Codex send `tool_name` and `tool_input`; Copilot CLI sends `toolName` and
+    `toolArgs`, the latter as a JSON string. Anything that is not a shell call gives None.
+    """
+    if not isinstance(payload, dict):
+        return None
+    tool = payload.get("tool_name", payload.get("toolName"))
+    if not isinstance(tool, str) or tool.lower() not in SHELL_TOOLS:
+        return None
+    arguments = payload.get("tool_input", payload.get("toolArgs"))
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(arguments, dict):
+        return None
+    command = arguments.get("command")
+    if isinstance(command, list) and command and all(isinstance(word, str) for word in command):
+        # An argv such as ["bash", "-lc", "<script>"]: the script is what runs.
+        if len(command) >= 3 and command[1] in ("-c", "-lc"):
+            return command[2]
+        return shlex.join(command)
+    return command if isinstance(command, str) else None
+
+
 def decide(payload, check_job: Callable[[int], CheckResult], enforce: bool = True) -> Decision:
     """Whether to block this tool call. Anything unexpected lets the call through with a warning."""
-    if not isinstance(payload, dict) or payload.get("tool_name") != "Bash" or not enforce:
+    if not enforce:
         return Decision(False, "")
     try:
-        tool_input = payload.get("tool_input")
-        command = tool_input.get("command") if isinstance(tool_input, dict) else None
-        if not isinstance(command, str):
+        command = _shell_command(payload)
+        if command is None:
             return Decision(False, "")
 
         blocks: list[str] = []
@@ -266,20 +296,37 @@ def decide(payload, check_job: Callable[[int], CheckResult], enforce: bool = Tru
 
 
 def run_hook(stdin, stdout, stderr, check_job: Callable[[int], CheckResult], enforce: bool,
-             warning: str | None = None) -> int:
-    """Read a PreToolUse payload. Exit code 2 blocks the call and gives stderr to the agent."""
+             warning: str | None = None, agent: str = "claude-code") -> int:
+    """Answer one pre-tool-use event in the way the named harness expects.
+
+    Claude Code and Codex: exit code 2 blocks the call and gives stderr to the agent; a warning
+    goes to the user as `systemMessage` on stdout. Copilot CLI: a block is exit 0 with a deny
+    decision on stdout, and stdout stays empty otherwise.
+
+    Every path except a deliberate block returns 0. Copilot CLI denies the call when its hook
+    fails, so an accidental non-zero exit here would stop the user's shell commands.
+    """
     try:
-        payload = json.loads(stdin.read())
-    except (json.JSONDecodeError, OSError):
-        payload = None
-    decision = decide(payload, check_job, enforce)
-    if decision.block:
-        stderr.write(decision.message + "\n")
-        return 2
-    notes = [n for n in (f"revpoll: {warning}" if warning else "", decision.message) if n]
-    if notes:
-        stdout.write(json.dumps({"systemMessage": "; ".join(notes)}) + "\n")
-    return 0
+        try:
+            payload = json.loads(stdin.read())
+        except Exception:  # noqa: BLE001 - an unreadable payload is not ours to judge
+            payload = None
+        decision = decide(payload, check_job, enforce)
+        if decision.block:
+            if agent == "copilot":
+                reply = {"permissionDecision": "deny", "permissionDecisionReason": decision.message}
+                stdout.write(json.dumps(reply) + "\n")
+                return 0
+            stderr.write(decision.message + "\n")
+            return 2
+        notes = [n for n in (f"revpoll: {warning}" if warning else "", decision.message) if n]
+        if notes and agent == "copilot":
+            stderr.write("; ".join(notes) + "\n")
+        elif notes:
+            stdout.write(json.dumps({"systemMessage": "; ".join(notes)}) + "\n")
+        return 0
+    except Exception:  # noqa: BLE001 - never fail the hook itself
+        return 0
 
 
 # installing the hook into Claude Code's settings

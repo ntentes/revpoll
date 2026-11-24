@@ -372,10 +372,47 @@ what needs an alias.
 Line-ups do not depend on panel names or member order, so a table keeps
 accumulating across panel renames and member reordering.
 
+### Other harnesses
+
+The commands, ledger and report do not depend on which coding agent does the
+triage. Only the hook does. It supports three harnesses, chosen with
+`revpoll hook --agent <name>` and installed with `revpoll install-hook --agent
+<name>`:
+
+| Agent | Config file | Payload | How a close is blocked |
+|---|---|---|---|
+| `claude-code` (default) | `~/.claude/settings.json` | `tool_name`, `tool_input.command` | exit code 2, message on stderr |
+| `codex` | `~/.codex/hooks.json` | same field names as Claude Code | exit code 2, message on stderr |
+| `copilot` | `~/.copilot/hooks/revpoll.json` | `toolName`, `toolArgs` (a JSON string) | exit 0 with `{"permissionDecision": "deny", "permissionDecisionReason": ...}` on stdout |
+
+The hook reads either payload shape whichever agent is named, so a harness
+that sends the other shape still works.
+
+Copilot CLI denies a tool call when its hook fails, and all three treat exit
+code 2 as a block. Failing open therefore means the hook command exits 0 on
+every path except a deliberate block: bad arguments, an unknown agent name, an
+unreadable payload and any internal error all let the call through.
+
+Codex asks the user to review and trust a newly added hook (`/hooks` in
+Codex); `install-hook` says so. The Codex profile follows its documentation
+and roborev's own Codex hook config; it has not been run inside Codex.
+
+### Catching up without a hook
+
+`revpoll pending` lists reviews that were closed while findings still lack a
+final verdict, newest first, with the command to record each. It covers
+harnesses with no hook, and closes made from roborev's TUI, web UI or MCP
+tools. `--all` also lists reviews that are still open.
+
+roborev's export identifies a review by id, not by job number, so `findings`,
+`record` and `check` also accept `--review <id>` (the id `pending` prints, or a
+unique prefix of it) in place of a job number.
+
 ## Setup
 
-- `revpoll install-hook` adds the hook entry to `~/.claude/settings.json`
-  without disturbing other settings, and `revpoll uninstall-hook` removes it.
+- `revpoll install-hook [--agent NAME]` adds the hook entry to that agent's
+  config without disturbing other settings, and `revpoll uninstall-hook
+  [--agent NAME]` removes it.
 - Nothing else. Which models review, and how many, is set in roborev.
 
 ## Left to the builder

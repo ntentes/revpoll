@@ -24,9 +24,9 @@ def bash(cmd):
     return {"tool_name": "Bash", "tool_input": {"command": cmd}}
 
 
-def run_with_raw(text, result=None, enforce=True, warning=None):
+def run_with_raw(text, result=None, enforce=True, warning=None, agent="claude-code"):
     out, err = io.StringIO(), io.StringIO()
-    code = run_hook(io.StringIO(text), out, err, lambda job: result, enforce, warning=warning)
+    code = run_hook(io.StringIO(text), out, err, lambda job: result, enforce, warning=warning, agent=agent)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -194,6 +194,49 @@ class RunHookTests(unittest.TestCase):
         self.assertEqual(json.loads(out), {"systemMessage": "revpoll: settings: enforce must be true or false"})
 
 
+def copilot_payload(cmd, as_string=True):
+    args = {"command": cmd}
+    return {"sessionId": "s", "timestamp": 1, "cwd": "/r", "toolName": "bash",
+            "toolArgs": json.dumps(args) if as_string else args}
+
+
+class OtherHarnessTests(unittest.TestCase):
+    MISSING = CheckResult("missing", (1,), 1, "")
+
+    def test_copilot_payload_is_understood(self):
+        for payload in (copilot_payload("roborev close 205"), copilot_payload("roborev close 205", False)):
+            self.assertTrue(decide(payload, lambda j: self.MISSING).block)
+        self.assertFalse(decide(copilot_payload("git status"), lambda j: self.fail("no check")).block)
+        other_tool = dict(copilot_payload("roborev close 205"), toolName="view")
+        self.assertEqual(decide(other_tool, lambda j: self.fail("no check")), Decision(False, ""))
+        garbled = dict(copilot_payload("x"), toolArgs="{not json")
+        self.assertEqual(decide(garbled, lambda j: self.fail("no check")), Decision(False, ""))
+
+    def test_codex_argv_style_command_is_understood(self):
+        payload = {"tool_name": "shell", "tool_input": {"command": ["bash", "-lc", "roborev close 205"]}}
+        self.assertTrue(decide(payload, lambda j: self.MISSING).block)
+
+    def test_copilot_blocks_with_a_deny_decision_and_exit_zero(self):
+        code, out, err = run_with(copilot_payload("roborev close 205"), self.MISSING, agent="copilot")
+        self.assertEqual((code, err), (0, ""))
+        reply = json.loads(out)
+        self.assertEqual(reply["permissionDecision"], "deny")
+        self.assertIn("revpoll record 205", reply["permissionDecisionReason"])
+
+    def test_copilot_allow_prints_nothing_on_stdout(self):
+        done = CheckResult("complete", (), 1, "")
+        self.assertEqual(run_with(copilot_payload("roborev close 205"), done, agent="copilot"), (0, "", ""))
+        skipped = CheckResult("skip", (), 0, "no structured findings")
+        code, out, err = run_with(copilot_payload("roborev close 205"), skipped, agent="copilot")
+        self.assertEqual((code, out), (0, ""))  # stdout must stay a single JSON reply or empty
+        self.assertIn("not checked", err)
+
+    def test_codex_blocks_like_claude_code(self):
+        code, out, err = run_with(bash("roborev close 205"), self.MISSING, agent="codex")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("revpoll record 205", err)
+
+
 class HookCliTests(unittest.TestCase):
     """The `revpoll hook` command end to end, with a real ledger and a fake roborev."""
 
@@ -233,6 +276,39 @@ class HookCliTests(unittest.TestCase):
             code, out, err = self.run_hook_cli(bash("roborev close 205"))
         self.assertEqual((code, err), (0, ""))
         self.assertIn("revpoll: check skipped", json.loads(out)["systemMessage"])
+
+    def test_hook_command_never_exits_non_zero_by_accident(self):
+        # Copilot CLI denies a tool call when its hook fails, and exit code 2 blocks everywhere.
+        def run(argv, stdin_text):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(argv, stdin=io.StringIO(stdin_text), stdout=out, stderr=err,
+                        roborev=FakeRoborev(), settings=Settings())
+            return code
+
+        payload = json.dumps(bash("git status"))
+        self.assertEqual(run(["hook", "--agent", "no-such-agent"], payload), 0)
+        self.assertEqual(run(["hook", "--bogus-flag"], payload), 0)
+        self.assertEqual(run(["hook", "--agent", "copilot"], "not json"), 0)
+
+        class Exploding(io.StringIO):
+            def read(self, *args):
+                raise RuntimeError("stdin went away")
+
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["hook"], stdin=Exploding(), stdout=out, stderr=err, roborev=FakeRoborev(), settings=Settings())
+        self.assertEqual(code, 0)
+
+    def test_copilot_agent_end_to_end(self):
+        led = Ledger(self.tmp / "ledger.db")
+        self.addCleanup(led.close)
+        led.upsert_review(R205)
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["hook", "--agent", "copilot"],
+                    stdin=io.StringIO(json.dumps(copilot_payload("roborev job close 205"))),
+                    stdout=out, stderr=err, ledger=led,
+                    roborev=FakeRoborev(jobs={205: JobInfo(205, R205.uuid, "synthesis")}), settings=Settings())
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["permissionDecision"], "deny")
 
     def test_unrelated_commands_never_touch_the_ledger(self):
         with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "never" / "ledger.db")}):

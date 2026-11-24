@@ -150,7 +150,12 @@ def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
             if ledger is None:
                 opened.close()
 
-    return hook.run_hook(stdin, out, err, check_job, args.settings.enforce, warning=warning)
+    agent = args.agent
+    if agent not in hook.AGENTS:
+        unknown = f"unknown --agent {agent!r}; answering as claude-code"
+        warning = f"{warning}; {unknown}" if warning else unknown
+        agent = "claude-code"
+    return hook.run_hook(stdin, out, err, check_job, args.settings.enforce, warning=warning, agent=agent)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -189,7 +194,9 @@ def build_parser() -> argparse.ArgumentParser:
     models = sub.add_parser("models", help="list reviewer models seen and how aliases map them")
     models.set_defaults(run=_cmd_models)
 
-    sub.add_parser("hook", help="Claude Code PreToolUse hook: reads the tool call on stdin")
+    hook_parser = sub.add_parser("hook", help="pre-tool-use hook: reads the agent's tool call on stdin")
+    hook_parser.add_argument("--agent", default="claude-code",
+                             help=f"which harness is calling: {', '.join(hook.AGENTS)}")
 
     for name, text in (("install-hook", "add the hook to Claude Code's settings"),
                        ("uninstall-hook", "remove the hook from Claude Code's settings")):
@@ -211,6 +218,8 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             args = parser.parse_args(argv)
     except SystemExit as exc:  # --help, or a usage error
+        if argv is not None and list(argv[:1]) == ["hook"] or (argv is None and sys.argv[1:2] == ["hook"]):
+            return OK  # a hook must never fail by accident: harnesses read that as "block"
         return exc.code if isinstance(exc.code, int) else INCOMPLETE
 
     warning = None
@@ -219,7 +228,10 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
     args.settings = settings
 
     if args.command == "hook":
-        return _run_hook(args, ledger, roborev, stdin, out, err, warning)
+        try:
+            return _run_hook(args, ledger, roborev, stdin, out, err, warning)
+        except Exception:  # noqa: BLE001 - see run_hook: only a deliberate block may be non-zero
+            return OK
     if args.command in ("install-hook", "uninstall-hook"):
         try:
             if args.command == "install-hook":
