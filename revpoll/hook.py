@@ -329,35 +329,75 @@ def run_hook(stdin, stdout, stderr, check_job: Callable[[int], CheckResult], enf
         return 0
 
 
-# installing the hook into Claude Code's settings
+# installing the hook into each harness's own config
 
-HOOK_SUFFIX = "revpoll hook"
 BACKUP_SUFFIX = ".revpoll-backup"
 
 
-def hook_command() -> str:
-    """The command Claude Code should run: this installation of revpoll, by absolute path."""
+@dataclass(frozen=True)
+class _Profile:
+    """Where a harness keeps its hooks and what one entry looks like there."""
+
+    event: str  # the pre-tool-use event's key
+    nested: bool  # True: an entry holds a "hooks" list; False: the entry is the hook itself
+    command_key: str
+    matcher: str
+    extra: tuple[tuple[str, int], ...] = ()
+    base: tuple[tuple[str, int], ...] = ()  # top-level keys a new file starts with
+    note: str = ""
+    delete_when_empty: bool = False  # the file is revpoll's own
+
+
+_PROFILES = {
+    "claude-code": _Profile(event="PreToolUse", nested=True, command_key="command", matcher="Bash"),
+    "codex": _Profile(
+        event="PreToolUse", nested=True, command_key="command", matcher="^Bash$", extra=(("timeout", 30),),
+        note="Codex asks you to review and trust a new hook: run /hooks in Codex.",
+    ),
+    "copilot": _Profile(
+        event="preToolUse", nested=False, command_key="bash", matcher="bash", extra=(("timeoutSec", 30),),
+        base=(("version", 1),), delete_when_empty=True,
+    ),
+}
+
+
+def default_settings_path(agent: str = "claude-code") -> pathlib.Path:
+    home = pathlib.Path.home()
+    if agent == "codex":
+        return pathlib.Path(os.environ.get("CODEX_HOME") or home / ".codex") / "hooks.json"
+    if agent == "copilot":
+        return pathlib.Path(os.environ.get("COPILOT_HOME") or home / ".copilot") / "hooks" / "revpoll.json"
+    return home / ".claude" / "settings.json"
+
+
+def hook_command(agent: str = "claude-code") -> str:
+    """The command the harness should run: this installation of revpoll, by absolute path."""
     found = shutil.which("revpoll")
-    if found:
-        return f"{shlex.quote(os.path.abspath(found))} hook"
-    return f"{shlex.quote(sys.executable)} -m {HOOK_SUFFIX}"
+    base = f"{shlex.quote(os.path.abspath(found))} hook" if found else f"{shlex.quote(sys.executable)} -m revpoll hook"
+    return base if agent == "claude-code" else f"{base} --agent {agent}"
 
 
-def _is_ours(hook) -> bool:
-    """True for the two command forms `hook_command` writes, and nothing else."""
+def _is_ours(hook, command_key: str) -> bool:
+    """True for the command forms `hook_command` writes, and nothing else."""
     if not isinstance(hook, dict):
         return False
     try:
-        words = shlex.split(str(hook.get("command", "")))
+        words = shlex.split(str(hook.get(command_key, "")))
     except ValueError:
         return False
+    if len(words) >= 2 and words[-2] == "--agent":
+        words = words[:-2]
     if len(words) == 2:
         return os.path.basename(words[0]) == "revpoll" and words[1] == "hook"
-    return len(words) == 4 and words[1:] == ["-m", "revpoll", "hook"]
+    return (
+        len(words) == 4
+        and os.path.basename(words[0]).lower().startswith("python")
+        and words[1:] == ["-m", "revpoll", "hook"]
+    )
 
 
-def _load_settings_file(path: pathlib.Path) -> tuple[dict, bool]:
-    """The settings as a dict, and whether the file existed. Raises ValueError if it cannot be used."""
+def _load_settings_file(path: pathlib.Path, event: str) -> tuple[dict, bool]:
+    """The config as a dict, and whether the file existed. Raises ValueError if it cannot be used."""
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -369,7 +409,7 @@ def _load_settings_file(path: pathlib.Path) -> tuple[dict, bool]:
     if not isinstance(data, dict):
         raise ValueError(f"{path} does not hold a JSON object; left untouched")
     hooks = data.get("hooks", {})
-    if not isinstance(hooks, dict) or not isinstance(hooks.get("PreToolUse", []), list):
+    if not isinstance(hooks, dict) or not isinstance(hooks.get(event, []), list):
         raise ValueError(f"{path} has a `hooks` section in a shape revpoll does not know; left untouched")
     return data, True
 
@@ -398,44 +438,68 @@ def _save_settings_file(path: pathlib.Path, data: dict, existed: bool) -> None:
         raise
 
 
-def install_hook(settings_path: pathlib.Path, command: str) -> str:
+def _own_hooks(entry, profile: _Profile) -> list[dict]:
+    """The hook dicts inside one entry that are revpoll's."""
+    if not isinstance(entry, dict):
+        return []
+    candidates = entry.get("hooks", []) if profile.nested else [entry]
+    if not isinstance(candidates, list):
+        return []
+    return [hook for hook in candidates if _is_ours(hook, profile.command_key)]
+
+
+def install_hook(settings_path: pathlib.Path, command: str, agent: str = "claude-code") -> str:
+    profile = _PROFILES[agent]
     settings_path = pathlib.Path(settings_path)
-    data, existed = _load_settings_file(settings_path)
-    entries = data.setdefault("hooks", {}).setdefault("PreToolUse", [])
+    data, existed = _load_settings_file(settings_path, profile.event)
+    for key, value in profile.base:
+        data.setdefault(key, value)
+    entries = data.setdefault("hooks", {}).setdefault(profile.event, [])
     updated = False
     for entry in entries:
-        for hook in entry.get("hooks", []) if isinstance(entry, dict) else []:
-            if _is_ours(hook):
-                hook["command"] = command
-                updated = True
+        for hook in _own_hooks(entry, profile):
+            hook[profile.command_key] = command
+            updated = True
     if not updated:
-        entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": command}]})
+        hook = {"type": "command", profile.command_key: command, **dict(profile.extra)}
+        if profile.nested:
+            entries.append({"matcher": profile.matcher, "hooks": [hook]})
+        else:
+            entries.append({**hook, "matcher": profile.matcher})
     _save_settings_file(settings_path, data, existed)
-    return f"revpoll hook {'updated' if updated else 'installed'} in {settings_path}"
+    message = f"revpoll hook {'updated' if updated else 'installed'} in {settings_path}"
+    return f"{message}\n{profile.note}" if profile.note else message
 
 
-def uninstall_hook(settings_path: pathlib.Path) -> str:
+def uninstall_hook(settings_path: pathlib.Path, agent: str = "claude-code") -> str:
+    profile = _PROFILES[agent]
     settings_path = pathlib.Path(settings_path)
-    data, existed = _load_settings_file(settings_path)
-    entries = data.get("hooks", {}).get("PreToolUse", [])
+    data, existed = _load_settings_file(settings_path, profile.event)
+    entries = data.get("hooks", {}).get(profile.event, [])
     removed = False
     kept_entries = []
     for entry in entries:
-        hooks = entry.get("hooks") if isinstance(entry, dict) else None
-        if not isinstance(hooks, list) or not any(_is_ours(h) for h in hooks):
+        ours = _own_hooks(entry, profile)
+        if not ours:
             kept_entries.append(entry)
             continue
         removed = True
-        remaining = [h for h in hooks if not _is_ours(h)]
-        if remaining:
-            kept_entries.append({**entry, "hooks": remaining})
+        if profile.nested:
+            remaining = [h for h in entry["hooks"] if not _is_ours(h, profile.command_key)]
+            if remaining:
+                kept_entries.append({**entry, "hooks": remaining})
     if not removed:
         return f"revpoll hook is not installed in {settings_path}"
     if kept_entries:
-        data["hooks"]["PreToolUse"] = kept_entries
+        data["hooks"][profile.event] = kept_entries
     else:
-        del data["hooks"]["PreToolUse"]
+        del data["hooks"][profile.event]
         if not data["hooks"]:
             del data["hooks"]
-    _save_settings_file(settings_path, data, existed)
+    if profile.delete_when_empty and data == dict(profile.base):
+        settings_path.unlink()
+        backup = settings_path.with_name(settings_path.name + BACKUP_SUFFIX)
+        backup.unlink(missing_ok=True)
+    else:
+        _save_settings_file(settings_path, data, existed)
     return f"revpoll hook removed from {settings_path}"

@@ -114,6 +114,77 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(backup.stat().st_mode), mode)
             self.assertEqual(stat.S_IMODE(self.p.stat().st_mode), mode)
 
+    def test_codex_install_writes_its_hooks_file(self):
+        target = pathlib.Path(self._tmp.name) / "codex" / "hooks.json"
+        message = install_hook(target, "/x/bin/revpoll hook --agent codex", agent="codex")
+        self.assertEqual(
+            read(target),
+            {"hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [
+                {"type": "command", "command": "/x/bin/revpoll hook --agent codex", "timeout": 30}]}]}},
+        )
+        self.assertIn("/hooks", message)  # Codex asks the user to trust a new hook
+        install_hook(target, "/y/bin/revpoll hook --agent codex", agent="codex")
+        entries = read(target)["hooks"]["PreToolUse"]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]["hooks"][0]["command"], "/y/bin/revpoll hook --agent codex")
+        uninstall_hook(target, agent="codex")
+        self.assertEqual(read(target), {})
+
+    def test_codex_install_keeps_roborevs_own_hooks(self):
+        target = pathlib.Path(self._tmp.name) / "hooks.json"
+        theirs = {"matcher": "^Bash$", "hooks": [{"type": "command", "timeout": 10,
+                                                 "command": "/bin/roborev agent-hook run --agent codex"}]}
+        write(target, {"hooks": {"PreToolUse": [theirs], "Stop": [{"hooks": []}]}})
+        install_hook(target, "/x/bin/revpoll hook --agent codex", agent="codex")
+        uninstall_hook(target, agent="codex")
+        self.assertEqual(read(target), {"hooks": {"PreToolUse": [theirs], "Stop": [{"hooks": []}]}})
+
+    def test_copilot_install_writes_its_own_hook_file(self):
+        target = pathlib.Path(self._tmp.name) / "copilot" / "hooks" / "revpoll.json"
+        install_hook(target, "/x/bin/revpoll hook --agent copilot", agent="copilot")
+        self.assertEqual(
+            read(target),
+            {"version": 1, "hooks": {"preToolUse": [
+                {"type": "command", "bash": "/x/bin/revpoll hook --agent copilot", "matcher": "bash",
+                 "timeoutSec": 30}]}},
+        )
+        install_hook(target, "/y/bin/revpoll hook --agent copilot", agent="copilot")
+        entries = read(target)["hooks"]["preToolUse"]
+        self.assertEqual([e["bash"] for e in entries], ["/y/bin/revpoll hook --agent copilot"])
+        self.assertIn("removed", uninstall_hook(target, agent="copilot"))
+        self.assertFalse(target.exists())  # the file held nothing else, so it goes
+
+    def test_copilot_uninstall_keeps_a_file_that_holds_other_hooks(self):
+        target = pathlib.Path(self._tmp.name) / "revpoll.json"
+        other = {"type": "command", "bash": "./audit.sh"}
+        write(target, {"version": 1, "hooks": {"preToolUse": [other], "sessionEnd": [other]}})
+        install_hook(target, "/x/bin/revpoll hook --agent copilot", agent="copilot")
+        uninstall_hook(target, agent="copilot")
+        self.assertEqual(read(target), {"version": 1, "hooks": {"preToolUse": [other], "sessionEnd": [other]}})
+
+    def test_hook_command_carries_the_agent(self):
+        self.assertTrue(hook_command("codex").endswith("revpoll hook --agent codex"))
+        self.assertTrue(hook_command("copilot").endswith("revpoll hook --agent copilot"))
+        self.assertTrue(hook_command("claude-code").endswith("revpoll hook"))
+
+    def test_python_form_must_be_run_by_python(self):
+        other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "echo -m revpoll hook"}]}
+        write(self.p, {"hooks": {"PreToolUse": [other]}})
+        install_hook(self.p, "/x/bin/revpoll hook")
+        uninstall_hook(self.p)
+        self.assertEqual(read(self.p)["hooks"]["PreToolUse"], [other])
+
+    def test_cli_installs_for_a_named_agent(self):
+        target = pathlib.Path(self._tmp.name) / "hooks.json"
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["install-hook", "--agent", "codex", "--settings", str(target)], stdin=io.StringIO(""),
+                    stdout=out, stderr=err, settings=Settings())
+        self.assertEqual(code, 0)
+        self.assertTrue(read(target)["hooks"]["PreToolUse"][0]["hooks"][0]["command"].endswith("--agent codex"))
+        code = main(["install-hook", "--agent", "emacs"], stdin=io.StringIO(""), stdout=io.StringIO(),
+                    stderr=err, settings=Settings())
+        self.assertEqual(code, 2)  # argparse rejects an agent it has no profile for
+
     def test_cli_installs_and_uninstalls_with_a_settings_path(self):
         def run(argv):
             out, err = io.StringIO(), io.StringIO()

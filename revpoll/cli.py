@@ -16,7 +16,6 @@ from .roborev import Roborev, RoborevError
 from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
-CLAUDE_SETTINGS = pathlib.Path.home() / ".claude" / "settings.json"
 
 RECORD_HELP = f"""\
 Record a verdict for each finding of a review. Reads a JSON array on stdin:
@@ -201,8 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (("install-hook", "add the hook to Claude Code's settings"),
                        ("uninstall-hook", "remove the hook from Claude Code's settings")):
         installer = sub.add_parser(name, help=text)
-        installer.add_argument("--settings", dest="claude_settings", type=pathlib.Path, default=CLAUDE_SETTINGS,
-                               help="Claude Code settings file (default: ~/.claude/settings.json)")
+        installer.add_argument("--agent", choices=hook.AGENTS, default="claude-code",
+                               help="which harness to install into (default: claude-code)")
+        installer.add_argument("--settings", dest="agent_settings", type=pathlib.Path, default=None,
+                               help="hook config file to edit (default: the agent's own, e.g. "
+                                    "~/.claude/settings.json, ~/.codex/hooks.json, ~/.copilot/hooks/revpoll.json)")
 
     return parser
 
@@ -234,10 +236,11 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
             return OK
     if args.command in ("install-hook", "uninstall-hook"):
         try:
+            target = args.agent_settings or hook.default_settings_path(args.agent)
             if args.command == "install-hook":
-                print(hook.install_hook(args.claude_settings, hook.hook_command()), file=out)
+                print(hook.install_hook(target, hook.hook_command(args.agent), args.agent), file=out)
             else:
-                print(hook.uninstall_hook(args.claude_settings), file=out)
+                print(hook.uninstall_hook(target, args.agent), file=out)
         except (ValueError, OSError) as exc:
             print(f"revpoll: {exc}", file=err)
             return INCOMPLETE
