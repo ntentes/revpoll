@@ -1,0 +1,129 @@
+import dataclasses
+import json
+import pathlib
+import tempfile
+import threading
+import unittest
+
+from revpoll.ledger import Ledger
+from revpoll.ops import sync
+from revpoll.roborev import ExportPage
+
+from tests.helpers import ALL, R205, FakeRoborev, V, clone, rows
+
+
+class LedgerCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = pathlib.Path(self._tmp.name) / "sub" / "ledger.db"
+        self.led = Ledger(self.path)
+        self.addCleanup(self.led.close)
+
+
+class LedgerTests(LedgerCase):
+    def test_review_round_trip(self):
+        self.led.upsert_review(R205)
+        self.assertEqual(self.led.get_review(R205.uuid), R205)
+        self.assertIsNone(self.led.get_review("nope"))
+
+    def test_upsert_replaces(self):
+        self.led.upsert_review(R205)
+        self.led.upsert_review(dataclasses.replace(R205, closed=True))
+        self.assertTrue(self.led.get_review(R205.uuid).closed)
+        self.assertEqual(len(self.led.reviews()), 1)
+
+    def test_window_and_project_filters(self):
+        for r in ALL:
+            self.led.upsert_review(r)
+        self.assertEqual(self.led.reviews(since="2099-01-01"), [])
+        self.assertEqual(len(self.led.reviews(until="2099-01-01")), len(ALL))
+        self.assertEqual(self.led.reviews(project="nope"), [])
+        self.assertEqual(len(self.led.reviews(project="panel-sample")), len(ALL))
+
+    def test_latest_verdict_wins_and_history_is_kept(self):
+        self.led.add_verdicts([V(R205, 1, "ask", None, "checking")], {})
+        self.led.add_verdicts([V(R205, 1, "fix", "high", "bound the pattern")], {1: '{"severity": "high"}'})
+        self.assertEqual(self.led.latest_verdicts(R205.uuid)[(R205.uuid, 1)].verdict, "fix")
+        self.assertEqual([v.verdict for v in self.led.verdict_history(R205.uuid, 1)], ["ask", "fix"])
+        self.assertEqual(self.led.latest_verdicts()[(R205.uuid, 1)].impact, "high")
+
+    def test_two_connections_write_without_loss(self):  # Review Focus 5
+        a, b = Ledger(self.path), Ledger(self.path)
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        threads = [
+            threading.Thread(target=x.add_verdicts, args=([V(R205, n, "invalid", None, "x")], {}))
+            for x, n in ((a, 1), (b, 2), (a, 3), (b, 4))
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        fresh = Ledger(self.path)
+        self.addCleanup(fresh.close)
+        self.assertEqual(len(fresh.latest_verdicts(R205.uuid)), 4)
+
+
+class SyncTests(LedgerCase):
+    def test_sync_stores_scorable_reviews_and_cursor(self):
+        fake = FakeRoborev(pages=[ExportPage(rows("export_panel_sample.json"), "cur1")])
+        result = sync(self.led, fake)
+        self.assertEqual((result.stored, result.skipped), (5, []))
+        self.assertEqual(self.led.get_meta("export_cursor"), "cur1")
+        self.assertEqual(fake.calls, [{"cursor": None, "updated_since": None}])
+
+    def test_second_sync_resumes_and_refreshes_closed_state(self):
+        sync(self.led, FakeRoborev(pages=[ExportPage(rows("export_panel_sample.json"), "cur1")]))
+        # roborev v0.75 returns next_cursor = null when a cursor resume finds nothing new
+        fake = FakeRoborev(pages=[ExportPage([], None), ExportPage([], None)])
+        sync(self.led, fake)
+        self.assertEqual(fake.calls[0]["cursor"], "cur1")
+        self.assertIsNotNone(fake.calls[1]["updated_since"])
+        self.assertEqual(self.led.get_meta("export_cursor"), "cur1")  # an empty resume keeps the cursor
+        third = FakeRoborev(pages=[ExportPage([], None), ExportPage([], None)])
+        sync(self.led, third)
+        self.assertEqual(third.calls[0]["cursor"], "cur1")
+
+    def test_updated_rows_refresh_closed_state(self):
+        sync(self.led, FakeRoborev(pages=[ExportPage(rows("export_panel_sample.json"), "cur1")]))
+        reopened = clone(rows("export_panel_sample.json")[1])
+        reopened["closed"] = not reopened["closed"]
+        sync(self.led, FakeRoborev(pages=[ExportPage([], None), ExportPage([reopened], "ignored")]))
+        self.assertEqual(self.led.get_review(R205.uuid).closed, reopened["closed"])
+        self.assertEqual(self.led.get_meta("export_cursor"), "cur1")  # the updated-since cursor is never stored
+
+    def test_sync_reports_malformed_review_and_keeps_going(self):
+        bad = clone(rows("export_panel_sample.json"))
+        del bad[0]["document"]["findings"][0]["severity"]
+        result = sync(self.led, FakeRoborev(pages=[ExportPage(bad, "c")]))
+        self.assertEqual((result.stored, len(result.skipped)), (4, 1))
+        self.assertIn("severity", result.skipped[0])
+
+    def test_unread_review_is_kept_and_read_on_a_later_sync(self):
+        good = rows("export_panel_sample.json")
+        bad = clone(good)
+        del bad[0]["document"]["findings"][0]["severity"]
+        sync(self.led, FakeRoborev(pages=[ExportPage(bad, "c")]))
+        self.assertEqual(len(self.led.unread()), 1)
+        # roborev returns nothing new; the stored raw row is still unreadable, so it stays listed
+        again = sync(self.led, FakeRoborev())
+        self.assertEqual(len(again.skipped), 1)
+        # once the stored row can be read (here: replaced by a good one), it is stored and cleared
+        self.led.save_unread(good[0]["review_id"], json.dumps(good[0]), "retry")
+        fixed = sync(self.led, FakeRoborev())
+        self.assertEqual((fixed.skipped, self.led.unread()), ([], []))
+        self.assertEqual(len(self.led.reviews()), 5)
+
+    def test_sync_boundary_is_taken_before_the_export(self):
+        clock = iter(["2026-11-24T10:00:00Z", "2026-11-24T11:00:00Z"])
+        sync(self.led, FakeRoborev(), now=lambda: next(clock))
+        self.assertEqual(self.led.get_meta("last_sync"), "2026-11-24T10:00:00Z")
+        fake = FakeRoborev()
+        sync(self.led, fake, now=lambda: next(clock))
+        self.assertEqual(fake.calls[1]["updated_since"], "2026-11-24T09:55:00Z")  # five-minute overlap
+        self.assertEqual(self.led.get_meta("last_sync"), "2026-11-24T11:00:00Z")
+
+
+if __name__ == "__main__":
+    unittest.main()

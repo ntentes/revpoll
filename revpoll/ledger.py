@@ -1,0 +1,178 @@
+"""SQLite storage: a copy of each scorable review, an append-only list of verdicts, sync state."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import sqlite3
+import threading
+from dataclasses import dataclass
+
+from .model import Review, review_from_json, review_to_json
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS reviews (
+    uuid TEXT PRIMARY KEY,
+    completed_at TEXT NOT NULL,
+    project TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_completed ON reviews(completed_at);
+CREATE TABLE IF NOT EXISTS verdicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    review_uuid TEXT NOT NULL,
+    job_id INTEGER,
+    finding INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    impact TEXT,
+    reason TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    snapshot TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_verdicts_finding ON verdicts(review_uuid, finding);
+CREATE TABLE IF NOT EXISTS unread (
+    review_uuid TEXT PRIMARY KEY,
+    raw_row TEXT NOT NULL,
+    reason TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+VERDICT_COLUMNS = "review_uuid, job_id, finding, fingerprint, verdict, impact, reason, recorded_at"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    review_uuid: str
+    job_id: int | None
+    finding: int
+    fingerprint: str
+    verdict: str
+    impact: str | None
+    reason: str
+    recorded_at: str
+
+
+def default_ledger_path() -> pathlib.Path:
+    override = os.environ.get("REVPOLL_DB")
+    if override:
+        return pathlib.Path(override).expanduser()
+    return pathlib.Path.home() / ".revpoll" / "ledger.db"
+
+
+class Ledger:
+    def __init__(self, path: pathlib.Path):
+        self.path = pathlib.Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        # Other sessions may be writing: wait for them rather than fail.
+        self._db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        with self._lock:
+            self._db.execute("PRAGMA journal_mode=WAL")
+            self._db.executescript(SCHEMA)
+            self._db.commit()
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    def _write(self, sql: str, rows: list[tuple]) -> None:
+        with self._lock:
+            with self._db:  # one transaction
+                self._db.executemany(sql, rows)
+
+    def _read(self, sql: str, params: tuple = ()) -> list[tuple]:
+        with self._lock:
+            return self._db.execute(sql, params).fetchall()
+
+    # reviews
+
+    def upsert_review(self, review: Review) -> None:
+        self._write(
+            "INSERT INTO reviews (uuid, completed_at, project, data) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(uuid) DO UPDATE SET completed_at = excluded.completed_at, "
+            "project = excluded.project, data = excluded.data",
+            [(review.uuid, review.completed_at, review.project, review_to_json(review))],
+        )
+
+    def get_review(self, uuid: str) -> Review | None:
+        found = self._read("SELECT data FROM reviews WHERE uuid = ?", (uuid,))
+        return review_from_json(found[0][0]) if found else None
+
+    def reviews(self, since: str | None = None, until: str | None = None,
+                project: str | None = None) -> list[Review]:
+        clauses, params = [], []
+        if since:
+            clauses.append("completed_at >= ?")
+            params.append(since)
+        if until:
+            clauses.append("completed_at < ?")
+            params.append(until)
+        if project:
+            clauses.append("project = ?")
+            params.append(project)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        found = self._read(f"SELECT data FROM reviews{where} ORDER BY completed_at, uuid", tuple(params))
+        return [review_from_json(data) for (data,) in found]
+
+    # verdicts
+
+    def add_verdicts(self, verdicts: list[Verdict], snapshots: dict[int, str]) -> None:
+        self._write(
+            f"INSERT INTO verdicts ({VERDICT_COLUMNS}, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (v.review_uuid, v.job_id, v.finding, v.fingerprint, v.verdict, v.impact, v.reason,
+                 v.recorded_at, snapshots.get(v.finding))
+                for v in verdicts
+            ],
+        )
+
+    def latest_verdicts(self, review_uuid: str | None = None) -> dict[tuple[str, int], Verdict]:
+        sql = (
+            f"SELECT {VERDICT_COLUMNS} FROM verdicts WHERE id IN "
+            "(SELECT MAX(id) FROM verdicts GROUP BY review_uuid, finding)"
+        )
+        params: tuple = ()
+        if review_uuid:
+            sql += " AND review_uuid = ?"
+            params = (review_uuid,)
+        return {(row[0], row[2]): Verdict(*row) for row in self._read(sql, params)}
+
+    def verdict_history(self, review_uuid: str, finding: int) -> list[Verdict]:
+        found = self._read(
+            f"SELECT {VERDICT_COLUMNS} FROM verdicts WHERE review_uuid = ? AND finding = ? ORDER BY id",
+            (review_uuid, finding),
+        )
+        return [Verdict(*row) for row in found]
+
+    # reviews roborev returned that could not be parsed
+
+    def save_unread(self, review_uuid: str, raw_row: str, reason: str) -> None:
+        self._write(
+            "INSERT INTO unread (review_uuid, raw_row, reason) VALUES (?, ?, ?) "
+            "ON CONFLICT(review_uuid) DO UPDATE SET raw_row = excluded.raw_row, reason = excluded.reason",
+            [(review_uuid, raw_row, reason)],
+        )
+
+    def unread(self) -> list[tuple[str, str, str]]:
+        return self._read("SELECT review_uuid, raw_row, reason FROM unread ORDER BY review_uuid")
+
+    def clear_unread(self, review_uuid: str) -> None:
+        self._write("DELETE FROM unread WHERE review_uuid = ?", [(review_uuid,)])
+
+    # sync state
+
+    def get_meta(self, key: str) -> str | None:
+        found = self._read("SELECT value FROM meta WHERE key = ?", (key,))
+        return found[0][0] if found else None
+
+    def set_meta(self, key: str, value: str) -> None:
+        self._write(
+            "INSERT INTO meta (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [(key, value)],
+        )
