@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from .ledger import Ledger
-from .model import FormatError, review_from_export
+from .ledger import Ledger, Verdict
+from .model import Finding, FormatError, Review, review_from_export
+from .record import FINAL, parse_entries
 from .roborev import Roborev
 
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -70,3 +71,116 @@ def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> 
 
     skipped = [f"review {uuid}: {reason}" for uuid, _, reason in ledger.unread()]
     return SyncResult(stored=stored, skipped=skipped)
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    status: str  # "complete" | "missing" | "skip"
+    missing: tuple[int, ...]  # finding numbers without a final verdict
+    total: int
+    note: str  # why it was skipped, or which recorded findings have since changed; "" otherwise
+
+
+class NotScorable(Exception):
+    """The job is not a review revpoll scores; the message says why."""
+
+
+PANEL_MEMBER = "panel member"
+NO_FINDINGS = "no structured findings"
+
+
+def resolve(job_id: int, ledger: Ledger, roborev: Roborev) -> Review:
+    """The review behind a roborev job id, syncing once if the ledger has not seen it."""
+    info = roborev.job_info(job_id)
+    if info.panel_role == "member":
+        # A member's findings are triaged through the merged review, never on their own.
+        raise NotScorable(PANEL_MEMBER)
+    review = ledger.get_review(info.uuid)
+    if review is None:
+        sync(ledger, roborev)
+        review = ledger.get_review(info.uuid)
+    if review is None:
+        raise NotScorable(NO_FINDINGS)
+    return review
+
+
+def _status(review: Review, ledger: Ledger) -> CheckResult:
+    latest = ledger.latest_verdicts(review.uuid)
+    missing, changed = [], []
+    for finding in review.findings:
+        verdict = latest.get((review.uuid, finding.number))
+        if verdict is None or verdict.verdict not in FINAL:
+            missing.append(finding.number)
+        elif verdict.fingerprint != finding.fingerprint:
+            missing.append(finding.number)
+            changed.append(finding.number)
+    note = ""
+    if changed:
+        plural = "s" if len(changed) > 1 else ""
+        note = f"finding{plural} {', '.join(map(str, changed))} changed since it was recorded"
+    return CheckResult(
+        status="missing" if missing else "complete",
+        missing=tuple(missing),
+        total=len(review.findings),
+        note=note,
+    )
+
+
+def check(job_id: int, ledger: Ledger, roborev: Roborev) -> CheckResult:
+    try:
+        review = resolve(job_id, ledger, roborev)
+    except NotScorable as exc:
+        return CheckResult(status="skip", missing=(), total=0, note=str(exc))
+    return _status(review, ledger)
+
+
+def _snapshot(review: Review, finding: Finding) -> str:
+    raised_by = None
+    if finding.raised_by is not None:
+        raised_by = [
+            {"name": review.reviewers[i].name, "harness": review.reviewers[i].harness,
+             "model": review.reviewers[i].model}
+            for i in finding.raised_by
+        ]
+    return json.dumps(
+        {
+            "severity": finding.severity,
+            "own_severity": finding.own_severity,
+            "kind": finding.kind,
+            "topic": finding.topic,
+            "confidence": finding.confidence,
+            "location": finding.location,
+            "problem": finding.problem,
+            "raised_by": raised_by,
+            "project": review.project,
+            "commit": review.commit,
+            "branch": review.branch,
+        },
+        sort_keys=True,
+    )
+
+
+def record(job_id: int, text: str, ledger: Ledger, roborev: Roborev,
+           now: Callable[[], str] = utc_now) -> CheckResult:
+    """Store the agent's verdicts for a review. Nothing is written unless every entry is valid."""
+    sync(ledger, roborev)
+    review = resolve(job_id, ledger, roborev)
+    entries = parse_entries(text, len(review.findings))
+    recorded_at = now()
+    by_number = {f.number: f for f in review.findings}
+    verdicts = [
+        Verdict(
+            review_uuid=review.uuid,
+            job_id=job_id,
+            finding=e.finding,
+            fingerprint=by_number[e.finding].fingerprint,
+            verdict=e.verdict,
+            impact=e.impact,
+            reason=e.reason,
+            recorded_at=recorded_at,
+        )
+        for e in entries
+    ]
+    snapshots = {e.finding: _snapshot(review, by_number[e.finding]) for e in entries}
+    ledger.add_verdicts(verdicts, snapshots)
+    return _status(review, ledger)
