@@ -90,12 +90,22 @@ def _member_findings(member: dict) -> list[dict]:
     return document.get("findings") or []
 
 
+def _review_type(entry: dict, where: str) -> str:
+    """The entry's review type; absent, null and empty all mean it was not given."""
+    value = entry.get("review_type")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise FormatError(f"{where}: field 'review_type' is not text")
+    return value
+
+
 def _reviewer_from_member(member: dict, where: str) -> Reviewer:
     return Reviewer(
         name=member.get("name") or "",
         harness=_need(member, "agent", where),
         model=_need(member, "model", where),
-        review_type=member.get("review_type") or "",
+        review_type=_review_type(member, where),
         verdict=member.get("verdict") or "",
         finding_count=len(_member_findings(member)),
         duration_ms=member.get("duration_ms"),
@@ -160,7 +170,7 @@ def review_from_export(row: dict) -> Review | None:
                 name="",
                 harness=_need(row, "agent", where),
                 model=_need(row, "model", where),
-                review_type=row.get("review_type") or "",
+                review_type=_review_type(row, where),
                 verdict=row.get("verdict") or "",
                 finding_count=len(raw_findings),
                 duration_ms=row.get("duration_ms"),

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
+import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -159,7 +161,9 @@ def resolve(target: int | str, ledger: Ledger, roborev: Roborev, refresh: bool =
         # A member's findings are triaged through the merged review, never on their own.
         raise NotScorable(PANEL_MEMBER)
     # The export does not carry a lone reviewer's review type or the job number; this lookup does.
-    ledger.note_job(info.uuid, target, info.review_type)
+    # These facts are a convenience: failing to save them must not stop the check itself.
+    with contextlib.suppress(sqlite3.Error):
+        ledger.note_job(info.uuid, target, info.review_type)
     review = ledger.get_review(info.uuid)
     if review is None:
         sync(ledger, roborev)

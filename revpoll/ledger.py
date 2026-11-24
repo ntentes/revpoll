@@ -128,7 +128,13 @@ class Ledger:
         roborev's export gives a review type for panel members only. It is kept beside the
         review, not in it, so that a later sync cannot overwrite it with the export's blank.
         """
-        types = dict(self._read("SELECT review_uuid, review_type FROM job_facts WHERE review_type != ''"))
+        if len(reviews) == 1:  # one review: look up its own fact, not everyone's
+            types = dict(self._read(
+                "SELECT review_uuid, review_type FROM job_facts WHERE review_uuid = ? AND review_type != ''",
+                (reviews[0].uuid,),
+            ))
+        else:
+            types = dict(self._read("SELECT review_uuid, review_type FROM job_facts WHERE review_type != ''"))
         out = []
         for review in reviews:
             learned = types.get(review.uuid)
@@ -139,7 +145,14 @@ class Ledger:
         return out
 
     def note_job(self, review_uuid: str, job_id: int, review_type: str) -> None:
-        """Remember what a job lookup said about a review: its job number and its review type."""
+        """Remember what a job lookup said about a review: its job number and its review type.
+
+        Nothing is written when the ledger already holds the same facts, so a repeated lookup,
+        such as the hook checking a close, stays read-only.
+        """
+        known = self._read("SELECT job_id, review_type FROM job_facts WHERE review_uuid = ?", (review_uuid,))
+        if known and known[0][0] == job_id and (not review_type or known[0][1] == review_type):
+            return
         self._write(
             "INSERT INTO job_facts (review_uuid, job_id, review_type) VALUES (?, ?, ?) "
             "ON CONFLICT(review_uuid) DO UPDATE SET job_id = excluded.job_id, "

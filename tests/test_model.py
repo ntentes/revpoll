@@ -127,6 +127,18 @@ class ParseTests(unittest.TestCase):
         with self.assertRaisesRegex(FormatError, "severity"):
             review_from_export(row)
 
+    def test_review_type_that_is_not_text_is_a_format_error(self):
+        row = clone(by_uuid("270fc39a"))
+        row["subagents"][0]["review_type"] = {"name": "design"}
+        with self.assertRaisesRegex(FormatError, "review_type"):
+            review_from_export(row)
+        single = clone(rows("export_single.json")[0])
+        single["review_type"] = ["design"]
+        with self.assertRaisesRegex(FormatError, "review_type"):
+            review_from_export(single)
+        single["review_type"] = None  # absent, null and empty all mean "not given"
+        self.assertEqual(review_from_export(single).reviewers[0].review_type, "")
+
     def test_json_round_trip(self):
         r = review_from_export(by_uuid("270fc39a"))
         self.assertEqual(review_from_json(review_to_json(r)), r)

@@ -2,13 +2,16 @@ import dataclasses
 import io
 import json
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
 
+from revpoll import ops
 from revpoll.cli import main
 from revpoll.ledger import Ledger
 from revpoll.roborev import JobInfo, RoborevError
+from revpoll.settings import Settings
 
 from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, SOLO, FailingRoborev, FakeRoborev, rows
 
@@ -49,8 +52,9 @@ class CliCase(unittest.TestCase):
 
     def run_cli(self, argv, stdin="", roborev=None):
         out, err = io.StringIO(), io.StringIO()
+        # Explicit settings: results must not depend on the developer's own ~/.revpoll/settings.json.
         code = main(argv, stdin=io.StringIO(stdin), stdout=out, stderr=err, ledger=self.led,
-                    roborev=roborev or FakeRoborev(jobs=JOBS))
+                    roborev=roborev or FakeRoborev(jobs=JOBS), settings=Settings())
         return code, out.getvalue(), err.getvalue()
 
 
@@ -189,9 +193,25 @@ class ReviewTypeTests(CliCase):
         lineups = [tuple(t["lineup"]) for t in json.loads(out)["tables"]]
         self.assertIn(("gpt-5.6-sol [design]",), lineups)
         listing = self.run_cli(["pending", "--all"])[1]  # this sample review is still open
-        self.assertIn("revpoll record 215", listing)  # the job number is remembered too
+        self.assertIn("job 215", listing)  # the job number is remembered, as a hint
         self.assertIn("(gpt-5.6-sol [design])", listing)
         self.assertRegex(self.run_cli(["models"])[1], r"copilot\s+gpt-5\.6-sol\s+gpt-5\.6-sol\s+1\s+design")
+
+    def test_check_still_answers_when_the_job_facts_cannot_be_saved(self):
+        class FactsReadOnly(Ledger):
+            def note_job(self, review_uuid, job_id, review_type):
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+
+        led = FactsReadOnly(self.led.path)
+        self.addCleanup(led.close)
+        result = ops.check(205, led, FakeRoborev(jobs=JOBS))
+        self.assertEqual((result.status, result.missing), ("missing", (1, 2, 3, 4, 5, 6, 7)))
+
+    def test_a_repeated_lookup_writes_nothing(self):
+        ops.check(205, self.led, FakeRoborev(jobs=JOBS))
+        with mock.patch.object(self.led, "_write", wraps=self.led._write) as written:
+            ops.check(205, self.led, FakeRoborev(jobs=JOBS))
+        self.assertEqual(written.call_count, 0)
 
 
 class PendingTests(CliCase):
@@ -241,9 +261,13 @@ class PendingTests(CliCase):
             self.run_cli(["pending"])
         self.assertEqual(loaded.call_count, 1)
 
-    def test_known_job_number_is_shown(self):
+    def test_known_job_number_is_a_hint_and_commands_use_the_review_id(self):
+        # A job number belongs to one roborev daemon; the review id is the same everywhere.
         self.run_cli(["record", "205"], stdin='[{"finding": 1, "verdict": "invalid", "reason": "r"}]')
-        self.assertIn("revpoll record 205", self.run_cli(["pending"])[1])
+        out = self.run_cli(["pending"])[1]
+        self.assertRegex(out, rf"{R205.uuid[:8]}.*job 205")
+        self.assertIn(f"revpoll record --review {R205.uuid} ", out)
+        self.assertNotIn("revpoll record 205", out)
 
 
 if __name__ == "__main__":

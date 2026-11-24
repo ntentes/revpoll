@@ -99,14 +99,16 @@ def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
     for item in found:
         review = item.review
         short = review.uuid[:8]
-        # The whole id in the commands: a short prefix can match more than one review.
-        target = str(item.job_id) if item.job_id is not None else f"--review {review.uuid}"
+        # Commands name the review by its whole id. A short prefix can match more than one
+        # review, and a job number belongs to one roborev daemon, so it is shown only as a hint.
+        target = f"--review {review.uuid}"
+        hint = f"  job {item.job_id}" if item.job_id is not None else ""
         lineup = " + ".join(report.labels_for(review, aliases=args.settings.model_aliases))
         print("", file=out)
         print(
             f"  {short}  {review.project or '-'}  {(review.commit or '-')[:7]}  {review.completed_at[:10]}  "
             f"{'closed' if review.closed else 'open'}  {len(item.missing)} of {len(review.findings)} "
-            f"findings unjudged  ({lineup})",
+            f"findings unjudged  ({lineup}){hint}",
             file=out,
         )
         print(f"      revpoll findings {target}", file=out)

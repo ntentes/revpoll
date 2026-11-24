@@ -117,8 +117,9 @@ the type: `gpt-6-astra [design]`, `gpt-5.6-sol [security]`. roborev gives a
 design or security reviewer a different job from a code reviewer, so their
 numbers are kept apart, in line-ups of their own. For a panel member the type
 comes from roborev's export. For a single reviewer the export leaves it out,
-and revpoll learns it the first time the review is looked up by job number,
-which the hook does on every close; until then such a review counts as
+and revpoll learns it the first time the review is looked up by job number:
+when the hook checks a close (with `enforce` on), or on any `revpoll check`,
+`findings` or `record` given a job number. Until then such a review counts as
 default.
 
 The harness (roborev's `agent`: Codex, Copilot CLI and so on) is always shown.
