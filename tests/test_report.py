@@ -1,15 +1,17 @@
 import dataclasses
 import io
 import json
+import os
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from revpoll.cli import main
 from revpoll.ledger import Ledger
 from revpoll.model import review_from_export
 from revpoll.report import build, canonical_model, list_models, render_json, render_text
-from revpoll.settings import Settings, load_settings_from
+from revpoll.settings import Settings, load_settings, load_settings_from
 
 from tests.helpers import ALL, R202, R205, R208, R211, R214, FakeRoborev, V, clone, panel_row
 
@@ -194,6 +196,15 @@ class RenderTests(unittest.TestCase):
         ):
             self.assertIn(needle, text)
 
+    def test_cost_line_does_not_blame_roborev_when_cost_exists(self):
+        priced = dataclasses.replace(
+            R205, reviewers=tuple(dataclasses.replace(r, cost_usd=1.0) for r in R205.reviewers)
+        )
+        text = render_text(build([priced], {}), [])  # costs known, but nothing judged valid yet
+        self.assertIn("cost per valid finding: unavailable", text)
+        self.assertNotIn("reported no cost", text)
+        self.assertIn("reported no cost", render_text(TABLES, []))  # here roborev really gave none
+
     def test_json_output_is_complete(self):
         data = json.loads(render_json(TABLES, []))
         self.assertEqual(data["tables"][0]["rows"][1]["fix"], 4)
@@ -208,6 +219,15 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(s, Settings(True, 20))
         self.assertIn("settings", warning)
         self.assertEqual(load_settings_from('{"enforce": false, "min_samples": 5}')[0], Settings(False, 5))
+
+    def test_undecodable_settings_file_warns_and_uses_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "settings.json"
+            path.write_bytes(b"\xff\xfe not utf-8")
+            with mock.patch.dict(os.environ, {"REVPOLL_SETTINGS": str(path)}):
+                s, warning = load_settings()
+        self.assertEqual(s, Settings(True, 20))
+        self.assertIn("could not be read", warning)
 
     def test_conflicting_alias_is_left_unmapped_with_warning(self):
         s, warning = load_settings_from('{"model_aliases": {"a": ["x"], "b": ["x", "y"]}}')
@@ -251,6 +271,14 @@ class ReportCliTests(unittest.TestCase):
         data = json.loads(self.run_cli(["report", "--json", "--repo", "panel-sample"])[1])
         self.assertEqual(len(data["tables"]), 2)
         self.assertEqual(data["tables"][0]["rows"][1]["fix"], 4)
+
+    def test_unpadded_dates_mean_the_same_as_padded_ones(self):
+        def tables(*flags):
+            return len(json.loads(self.run_cli(["report", "--json", *flags])[1])["tables"])
+
+        self.assertEqual(tables("--since", "2026-2-01"), tables("--since", "2026-02-01"))
+        self.assertEqual(tables("--since", "2026-2-01"), 2)
+        self.assertEqual(tables("--until", "2026-2-01"), 0)
 
     def test_cli_models_listing(self):
         code, out, _ = self.run_cli(["models"])

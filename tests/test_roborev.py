@@ -1,8 +1,10 @@
 import json
 import pathlib
+import tempfile
 import unittest
 
 from revpoll.roborev import Roborev, RoborevError
+from revpoll.roborev import _run as default_runner
 
 FIX = pathlib.Path(__file__).parent / "fixtures"
 
@@ -81,6 +83,33 @@ class RoborevTests(unittest.TestCase):
         for body in ('{"truncated": false, "next_cursor": "c9"}', '{"reviews": {}, "truncated": false}'):
             with self.assertRaisesRegex(RoborevError, "reviews"):
                 Roborev(FakeRun([(0, body, "")])).export()
+
+    def test_failure_on_a_later_page_is_raised_not_retried_forever(self):
+        run = FakeRun(
+            [(0, page([{"review_id": "a"}], truncated=True, next_cursor="c1"), "")]
+            + [(1, "", "timed out")] * 5
+        )
+        with self.assertRaisesRegex(RoborevError, "timed out"):
+            Roborev(run).export(cursor="c0")
+        self.assertEqual(len(run.calls), 2)
+
+    def test_stale_cursor_is_dropped_only_once(self):
+        run = FakeRun(
+            [(3, "", "cursor belongs to a different database"),
+             (0, page([{"review_id": "a"}], truncated=True, next_cursor="c1"), "")]
+            + [(1, "", "timed out")] * 5
+        )
+        with self.assertRaisesRegex(RoborevError, "timed out"):
+            Roborev(run).export(cursor="stale")
+        self.assertEqual(len(run.calls), 3)
+
+    def test_roborev_that_cannot_be_executed_is_a_roborev_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = pathlib.Path(tmp) / "roborev"
+            binary.write_text("#!/bin/sh\n")
+            binary.chmod(0o644)  # present, but not executable
+            with self.assertRaises(RoborevError):
+                default_runner([str(binary), "status"])
 
     def test_failure_raises_with_stderr(self):
         with self.assertRaisesRegex(RoborevError, "daemon not running"):

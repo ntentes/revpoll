@@ -7,7 +7,7 @@ import unittest
 
 from revpoll.cli import main
 from revpoll.ledger import Ledger
-from revpoll.roborev import JobInfo
+from revpoll.roborev import JobInfo, RoborevError
 
 from tests.helpers import ALL, MEMBER_UUID, R205, FailingRoborev, FakeRoborev, rows
 
@@ -117,6 +117,15 @@ class RecordCliTests(CliCase):
         fake = FakeRoborev(jobs=JOBS)
         self.run_cli(["findings", "205"], roborev=fake)
         self.assertTrue(fake.calls)  # numbers shown must be the ones `record` will see
+
+    def test_findings_needs_a_successful_refresh(self):
+        class ExportDown(FakeRoborev):
+            def export(self, cursor=None, updated_since=None):
+                raise RoborevError("daemon not running")
+
+        code, out, err = self.run_cli(["findings", "205"], roborev=ExportDown(jobs=JOBS))
+        self.assertEqual((code, out), (3, ""))  # cached numbering is not shown: record could see another
+        self.assertIn("daemon not running", err)
 
     def test_member_job_is_skipped(self):  # Review Focus 2
         code, out, _ = self.run_cli(["check", "203"])

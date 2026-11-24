@@ -41,6 +41,8 @@ def _run(argv: list[str]) -> tuple[int, str, str]:
         raise RoborevError("roborev is not installed or not on PATH") from exc
     except subprocess.TimeoutExpired as exc:
         raise RoborevError(f"roborev did not answer within {TIMEOUT_SECONDS}s") from exc
+    except OSError as exc:  # present but not runnable, for one
+        raise RoborevError(f"roborev could not be run: {exc}") from exc
     return done.returncode, done.stdout, done.stderr
 
 
@@ -71,10 +73,12 @@ class Roborev:
     def export(self, cursor: str | None = None, updated_since: str | None = None) -> ExportPage:
         """All matching export rows, fetched a bounded page at a time.
 
-        A rejected cursor (roborev exits non-zero) is dropped and the export is retried in full.
+        If roborev rejects the cursor the caller passed in, it is dropped once and the export
+        starts over in full. Any other failure, including one on a later page, is raised.
         """
         rows: list[dict] = []
         next_cursor: str | None = None
+        may_drop_cursor = cursor is not None
         while True:
             argv = ["roborev", "export", "reviews", "--limit", str(PAGE_SIZE)]
             if cursor:
@@ -84,11 +88,14 @@ class Roborev:
             try:
                 data = self._json(argv)
             except RoborevError:
-                if not cursor:
+                if not may_drop_cursor:
                     raise
+                may_drop_cursor = False
                 cursor = None
                 rows = []
                 continue
+            # Past the first reply, cursors come from roborev itself: a failure is not a stale cursor.
+            may_drop_cursor = False
             page = data.get("reviews")
             if not isinstance(page, list):
                 # Never read a reply without its reviews as "nothing new": that hides format drift.

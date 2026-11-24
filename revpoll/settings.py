@@ -112,6 +112,6 @@ def load_settings() -> tuple[Settings, str | None]:
         text = path.read_text()
     except FileNotFoundError:
         text = None
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return Settings(), f"settings file {path} could not be read ({exc}); using defaults"
     return load_settings_from(text)

@@ -35,6 +35,7 @@ class Row:
     invalid_per_review: float
     median_duration_ms: int | None
     cost_per_valid: float | None
+    cost_reported: bool  # roborev gave a cost for every one of this reviewer's reviews
     unique_valid: int | None
     unique_valid_by_impact: dict[str, int] | None
     unique_valid_high_plus: int | None
@@ -184,6 +185,7 @@ def _row(label: str, tally: _Tally, reviews: int, comparative: bool, min_samples
         invalid_per_review=tally.verdicts["invalid"] / reviews if reviews else 0.0,
         median_duration_ms=int(statistics.median(tally.durations)) if tally.durations else None,
         cost_per_valid=cost,
+        cost_reported=bool(tally.costs) and not tally.cost_missing,
         unique_valid=sum(unique_by_impact.values()) if comparative else None,
         unique_valid_by_impact=unique_by_impact if comparative else None,
         unique_valid_high_plus=sum(unique_by_impact[k] for k in HIGH_PLUS) if comparative else None,
@@ -345,7 +347,8 @@ def _table_text(table: Table) -> list[str]:
 
     lines.append("")
     if all(row.cost_per_valid is None for row in table.rows):
-        lines.append("  cost per valid finding: unavailable (roborev reported no cost)")
+        why = "no valid findings yet" if any(row.cost_reported for row in table.rows) else "roborev reported no cost"
+        lines.append(f"  cost per valid finding: unavailable ({why})")
     lines.append(
         f"  unjudged findings: {table.unjudged_findings}; unattributed findings: {table.unattributed_findings}; "
         f"reviews with non-voting members: {table.reviews_with_non_voting}"

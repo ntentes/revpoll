@@ -44,7 +44,9 @@ def _numbers(values) -> str:
 
 
 def _cmd_findings(args, ledger, roborev, stdin, out, err) -> int:
-    _refresh(ledger, roborev, err)  # show the numbering `record` will use
+    # `record` refreshes before it binds numbers to findings, so the numbers shown here must
+    # come from an equally fresh copy; if roborev cannot be reached, show nothing.
+    ops.sync(ledger, roborev)
     try:
         review = ops.resolve(args.job, ledger, roborev)
     except ops.NotScorable as exc:
@@ -96,8 +98,8 @@ def _refresh(ledger, roborev, err) -> list[str]:
 
 
 def _date(text: str) -> str:
-    datetime.strptime(text, "%Y-%m-%d")
-    return text
+    # Return the padded form: the ledger compares dates as text, where "2026-2-01" sorts wrongly.
+    return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
 
 
 def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
