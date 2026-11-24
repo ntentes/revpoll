@@ -149,9 +149,11 @@ The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
   report as unjudged findings.
 - A close aimed at another roborev daemon (`--server`, `ROBOREV_DATA_DIR`) is
   let through with a warning, not checked.
-- The Codex hook follows Codex's documentation and roborev's own Codex hook
-  config, but has not been run inside Codex. The Claude Code and Copilot CLI
-  hooks have been.
+- None of the three hooks has yet been triggered from inside its harness. Each
+  follows that harness's documented hook protocol (for Copilot CLI, the
+  installed CLI's own `copilot help hooks`), and the hook command has been
+  exercised by piping each harness's payload shape into it. Try a close on a
+  review with unrecorded findings after installing, to see the block.
 - The hook reads the command the agent is about to run. A close hidden
   inside `bash -c "..."`, a `$(...)` substitution or a script is not seen. The
   hook is a reminder for a cooperative agent, not a security boundary.

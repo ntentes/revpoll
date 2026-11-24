@@ -394,8 +394,13 @@ every path except a deliberate block: bad arguments, an unknown agent name, an
 unreadable payload and any internal error all let the call through.
 
 Codex asks the user to review and trust a newly added hook (`/hooks` in
-Codex); `install-hook` says so. The Codex profile follows its documentation
-and roborev's own Codex hook config; it has not been run inside Codex.
+Codex); `install-hook` says so.
+
+Each profile follows its harness's documented protocol: the Claude Code hooks
+reference, Codex's hooks documentation together with roborev's own Codex hook
+config, and for Copilot CLI the installed CLI's `copilot help hooks`. None has
+been triggered from inside its harness yet; the hook command was exercised by
+piping each payload shape into it.
 
 ### Catching up without a hook
 
