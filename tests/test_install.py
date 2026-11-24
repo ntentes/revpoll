@@ -1,7 +1,9 @@
 import io
 import json
 import pathlib
+import shlex
 import stat
+import sys
 import tempfile
 import unittest
 
@@ -88,7 +90,8 @@ class InstallTests(unittest.TestCase):
 
     def test_recognises_every_command_form_it_writes(self):
         for command in ("'/opt/My Tools/bin/revpoll' hook", "/usr/bin/python3 -m revpoll hook",
-                        "'/opt/My Py/python3' -m revpoll hook"):
+                        "'/opt/My Py/python3' -m revpoll hook", "/opt/pypy3.11/bin/pypy3.11 -m revpoll hook",
+                        f"{shlex.quote(sys.executable)} -m revpoll hook --agent codex"):
             write(self.p, {})
             install_hook(self.p, command)
             install_hook(self.p, command)

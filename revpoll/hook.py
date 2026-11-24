@@ -34,7 +34,9 @@ TRUE_VALUES = {"1", "t", "true"}
 OTHER_DAEMON = "it belongs to another roborev daemon"
 AGENTS = ("claude-code", "codex", "copilot")
 # Names the supported harnesses give their shell tool, compared without regard to case.
-SHELL_TOOLS = {"bash", "shell", "local_shell", "exec_command", "run_shell_command"}
+SHELL_TOOLS = {"bash", "powershell", "shell", "local_shell", "exec_command", "run_shell_command"}
+# Programs whose `-c` argument is a script to run, as opposed to, say, `rg -c PATTERN`.
+SHELL_PROGRAMS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 
 
 @dataclass(frozen=True)
@@ -261,7 +263,8 @@ def _shell_command(payload) -> str | None:
     command = arguments.get("command")
     if isinstance(command, list) and command and all(isinstance(word, str) for word in command):
         # An argv such as ["bash", "-lc", "<script>"]: the script is what runs.
-        if len(command) >= 3 and command[1] in ("-c", "-lc"):
+        if (len(command) >= 3 and command[1] in ("-c", "-lc")
+                and os.path.basename(command[0]) in SHELL_PROGRAMS):
             return command[2]
         return shlex.join(command)
     return command if isinstance(command, str) else None
@@ -389,11 +392,11 @@ def _is_ours(hook, command_key: str) -> bool:
         words = words[:-2]
     if len(words) == 2:
         return os.path.basename(words[0]) == "revpoll" and words[1] == "hook"
-    return (
-        len(words) == 4
-        and os.path.basename(words[0]).lower().startswith("python")
-        and words[1:] == ["-m", "revpoll", "hook"]
-    )
+    if len(words) != 4 or words[1:] != ["-m", "revpoll", "hook"]:
+        return False
+    # The launcher must be a Python: this interpreter, or one named like CPython or PyPy.
+    launcher = os.path.basename(words[0]).lower()
+    return words[0] == sys.executable or launcher.startswith(("python", "pypy"))
 
 
 def _load_settings_file(path: pathlib.Path, event: str) -> tuple[dict, bool]:

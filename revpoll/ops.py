@@ -168,8 +168,8 @@ def resolve(target: int | str, ledger: Ledger, roborev: Roborev, refresh: bool =
     return review
 
 
-def _status(review: Review, ledger: Ledger) -> CheckResult:
-    latest = ledger.latest_verdicts(review.uuid)
+def _status(review: Review, latest: dict[tuple[str, int], Verdict]) -> CheckResult:
+    """Which findings still lack a final verdict, given the latest verdict per finding."""
     missing, changed = [], []
     for finding in review.findings:
         verdict = latest.get((review.uuid, finding.number))
@@ -195,7 +195,7 @@ def check(target: int | str, ledger: Ledger, roborev: Roborev) -> CheckResult:
         review = resolve(target, ledger, roborev)
     except NotScorable as exc:
         return CheckResult(status="skip", missing=(), total=0, note=str(exc))
-    return _status(review, ledger)
+    return _status(review, ledger.latest_verdicts(review.uuid))
 
 
 def _snapshot(review: Review, finding: Finding) -> str:
@@ -248,7 +248,7 @@ def record(target: int | str, text: str, ledger: Ledger, roborev: Roborev,
     ]
     snapshots = {e.finding: _snapshot(review, by_number[e.finding]) for e in entries}
     ledger.add_verdicts(verdicts, snapshots)
-    return _status(review, ledger)
+    return _status(review, ledger.latest_verdicts(review.uuid))
 
 
 @dataclass(frozen=True)
@@ -263,12 +263,13 @@ def pending(ledger: Ledger, project: str | None = None, include_open: bool = Fal
 
     By default only closed reviews: those are the ones that got past triage unrecorded.
     """
-    job_ids = {uuid: v.job_id for (uuid, _), v in ledger.latest_verdicts().items() if v.job_id is not None}
+    latest = ledger.latest_verdicts()  # loaded once, for every review
+    job_ids = {uuid: v.job_id for (uuid, _), v in latest.items() if v.job_id is not None}
     found = []
     for review in scored_reviews(ledger, project=project):
         if not review.findings or not (review.closed or include_open):
             continue
-        status = _status(review, ledger)
+        status = _status(review, latest)
         if status.missing:
             found.append(Pending(review=review, missing=status.missing, job_id=job_ids.get(review.uuid)))
     found.sort(key=lambda p: (p.review.completed_at, p.review.uuid), reverse=True)

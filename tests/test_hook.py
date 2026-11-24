@@ -215,6 +215,17 @@ class OtherHarnessTests(unittest.TestCase):
     def test_codex_argv_style_command_is_understood(self):
         payload = {"tool_name": "shell", "tool_input": {"command": ["bash", "-lc", "roborev close 205"]}}
         self.assertTrue(decide(payload, lambda j: self.MISSING).block)
+        plain = {"tool_name": "shell", "tool_input": {"command": ["roborev", "close", "205"]}}
+        self.assertTrue(decide(plain, lambda j: self.MISSING).block)
+
+    def test_dash_c_of_a_non_shell_is_an_argument_not_a_script(self):
+        search = {"tool_name": "shell",
+                  "tool_input": {"command": ["rg", "-c", "roborev close 205", "script.sh"]}}
+        self.assertEqual(decide(search, lambda j: self.fail("no check")), Decision(False, ""))
+
+    def test_copilot_powershell_tool_is_a_shell_too(self):
+        payload = dict(copilot_payload("roborev close 205"), toolName="powershell")
+        self.assertTrue(decide(payload, lambda j: self.MISSING).block)
 
     def test_copilot_blocks_with_a_deny_decision_and_exit_zero(self):
         code, out, err = run_with(copilot_payload("roborev close 205"), self.MISSING, agent="copilot")
@@ -297,6 +308,13 @@ class HookCliTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         code = main(["hook"], stdin=Exploding(), stdout=out, stderr=err, roborev=FakeRoborev(), settings=Settings())
         self.assertEqual(code, 0)
+
+    def test_settings_that_cannot_be_loaded_do_not_fail_the_hook(self):
+        with mock.patch("revpoll.cli.load_settings", side_effect=RuntimeError("Can't determine home directory")):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["hook", "--agent", "copilot"], stdin=io.StringIO(json.dumps(copilot_payload("git status"))),
+                        stdout=out, stderr=err, roborev=FakeRoborev())
+        self.assertEqual((code, out.getvalue()), (0, ""))
 
     def test_copilot_agent_end_to_end(self):
         led = Ledger(self.tmp / "ledger.db")

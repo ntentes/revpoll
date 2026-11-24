@@ -76,17 +76,31 @@ def _cmd_check(args, ledger, roborev, stdin, out, err) -> int:
 
 
 def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
-    _refresh(ledger, roborev, err)
+    skipped = _refresh(ledger, roborev, err)
     found = ops.pending(ledger, project=args.repo, include_open=args.all)
+
+    def report_skipped():
+        # A review revpoll cannot read may well be pending: never let it pass unmentioned.
+        if skipped:
+            noun = "review" if len(skipped) == 1 else "reviews"
+            print(f"\n{len(skipped)} {noun} could not be read and may also be pending:", file=out)
+            for line in skipped:
+                print(f"  {line}", file=out)
+
     if not found:
-        print("Nothing pending: every closed review's findings have a final verdict.", file=out)
+        if skipped:
+            print("Nothing pending among the reviews revpoll could read.", file=out)
+        else:
+            print("Nothing pending: every closed review's findings have a final verdict.", file=out)
+        report_skipped()
         return OK
     noun = "review has" if len(found) == 1 else "reviews have"
     print(f"{len(found)} {noun} findings without a final verdict:", file=out)
     for item in found:
         review = item.review
         short = review.uuid[:8]
-        target = str(item.job_id) if item.job_id is not None else f"--review {short}"
+        # The whole id in the commands: a short prefix can match more than one review.
+        target = str(item.job_id) if item.job_id is not None else f"--review {review.uuid}"
         lineup = " + ".join(r.model for r in review.reviewers)
         print("", file=out)
         print(
@@ -99,6 +113,7 @@ def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
         print(f"      revpoll record {target} <<'EOF' ... EOF", file=out)
     print("", file=out)
     print("`revpoll record --help` shows the input format and the impact scale.", file=out)
+    report_skipped()
     return OK
 
 
@@ -265,16 +280,22 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
             return OK  # a hook must never fail by accident: harnesses read that as "block"
         return exc.code if isinstance(exc.code, int) else INCOMPLETE
 
+    if args.command == "hook":
+        # Everything the hook does, loading settings included, sits inside this boundary:
+        # only a deliberate block may make the hook exit non-zero (see run_hook).
+        try:
+            warning = None
+            if settings is None:
+                settings, warning = load_settings()
+            args.settings = settings
+            return _run_hook(args, ledger, roborev, stdin, out, err, warning)
+        except Exception:  # noqa: BLE001
+            return OK
+
     warning = None
     if settings is None:
         settings, warning = load_settings()
     args.settings = settings
-
-    if args.command == "hook":
-        try:
-            return _run_hook(args, ledger, roborev, stdin, out, err, warning)
-        except Exception:  # noqa: BLE001 - see run_hook: only a deliberate block may be non-zero
-            return OK
     if args.command in ("install-hook", "uninstall-hook"):
         try:
             target = args.agent_settings or hook.default_settings_path(args.agent)

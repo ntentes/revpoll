@@ -4,6 +4,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 from revpoll.cli import main
 from revpoll.ledger import Ledger
@@ -187,7 +188,8 @@ class PendingTests(CliCase):
             self.assertRegex(out, rf"{review.uuid[:8]}.*\b{count} of {count}\b")
         self.assertNotIn(R208.uuid[:8], out)  # no findings, nothing to judge
         self.assertLess(out.index(R214.uuid[:8]), out.index(R202.uuid[:8]))  # newest first
-        self.assertIn(f"revpoll record --review {R214.uuid[:8]}", out)
+        self.assertIn(f"revpoll record --review {R214.uuid} ", out)  # the whole id: a prefix can clash
+        self.assertIn(f"revpoll findings --review {R214.uuid}\n", out)
 
     def test_judged_reviews_drop_off_and_partial_ones_show_what_is_left(self):
         self.run_cli(["record", "205"], stdin=ALL_SEVEN)
@@ -205,6 +207,25 @@ class PendingTests(CliCase):
 
     def test_repo_filter_and_nothing_pending(self):
         self.assertIn("Nothing pending", self.run_cli(["pending", "--repo", "elsewhere"])[1])
+
+    def test_unreadable_reviews_are_reported_not_passed_over(self):
+        row = next(r for r in rows("export_panel_sample.json") if r["review_id"] == R202.uuid)
+        del row["document"]["findings"][0]["severity"]
+        self.led.save_unread(R202.uuid, json.dumps(row), "review: missing field 'severity'")
+        for review in (R205, R214):
+            self.run_cli(["record", "--review", review.uuid],
+                         stdin=json.dumps([{"finding": f.number, "verdict": "invalid", "reason": "r"}
+                                           for f in review.findings]))
+        self.led.upsert_review(dataclasses.replace(R202, findings=()))  # nothing readable is pending
+        out = self.run_cli(["pending"])[1]
+        self.assertIn("could not be read", out)
+        self.assertIn("severity", out)
+        self.assertNotIn("every closed review", out)
+
+    def test_verdicts_are_loaded_once_however_many_reviews(self):
+        with mock.patch.object(self.led, "latest_verdicts", wraps=self.led.latest_verdicts) as loaded:
+            self.run_cli(["pending"])
+        self.assertEqual(loaded.call_count, 1)
 
     def test_known_job_number_is_shown(self):
         self.run_cli(["record", "205"], stdin='[{"finding": 1, "verdict": "invalid", "reason": "r"}]')
