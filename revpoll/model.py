@@ -97,6 +97,16 @@ def _reviewer_from_member(member: dict, where: str) -> Reviewer:
     )
 
 
+DEFAULT_REVIEW_TYPES = ("", "default", "review", "general")
+
+
+def _source_label(reviewer: Reviewer) -> str:
+    """How roborev names this member in `source_labels`: its agent, plus a non-default review type."""
+    if reviewer.review_type in DEFAULT_REVIEW_TYPES:
+        return reviewer.harness
+    return f"{reviewer.harness} ({reviewer.review_type})"
+
+
 def _lines(finding: dict) -> tuple[int, int] | None:
     start, end = finding.get("start_line"), finding.get("end_line")
     if isinstance(start, int) and isinstance(end, int):
@@ -156,7 +166,7 @@ def review_from_export(row: dict) -> Review | None:
     labels_match = (
         is_panel
         and len(labels) == len(reviewers)
-        and all(label == reviewer.harness for label, reviewer in zip(labels, reviewers))
+        and all(label == _source_label(reviewer) for label, reviewer in zip(labels, reviewers))
     )
 
     findings = []
@@ -174,9 +184,9 @@ def review_from_export(row: dict) -> Review | None:
             own_severity = None
             sources = raw.get("sources")
             if labels_match and isinstance(sources, list) and sources:
-                indexes = tuple(s - 1 for s in sources if isinstance(s, int))
+                indexes = [s - 1 for s in sources if isinstance(s, int) and not isinstance(s, bool)]
                 if len(indexes) == len(sources) and all(0 <= i < len(reviewers) for i in indexes):
-                    raised_by = indexes
+                    raised_by = tuple(dict.fromkeys(indexes))  # a repeated source is one reviewer
             if raised_by is not None and len(raised_by) == 1:
                 own_severity = _trace_own_severity(raw, _member_findings(voting[raised_by[0]]))
 

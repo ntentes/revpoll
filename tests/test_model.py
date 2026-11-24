@@ -97,6 +97,23 @@ class ParseTests(unittest.TestCase):
         row["document"]["source_labels"] = ["somebody-else", "claude-code"]
         self.assertTrue(all(f.raised_by is None for f in review_from_export(row).findings))
 
+    def test_label_carries_a_non_default_review_type(self):
+        # roborev v0.75 labels a member with a non-default review type as "agent (type)" (seen on job 227)
+        row = clone(by_uuid("270fc39a"))
+        row["subagents"][1]["review_type"] = "security"
+        row["document"]["source_labels"] = ["copilot", "claude-code (security)"]
+        r = review_from_export(row)
+        self.assertEqual([f.raised_by for f in r.findings], [(0, 1)] * 6 + [(1,)])
+        self.assertEqual(r.reviewers[1].review_type, "security")
+        row["document"]["source_labels"] = ["copilot", "claude-code (design)"]  # the wrong type is a mismatch
+        self.assertTrue(all(f.raised_by is None for f in review_from_export(row).findings))
+
+    def test_repeated_source_counts_once(self):
+        row = clone(by_uuid("270fc39a"))
+        row["document"]["findings"][6]["sources"] = [2, 2]
+        finding = review_from_export(row).findings[6]
+        self.assertEqual((finding.raised_by, finding.own_severity), ((1,), "low"))
+
     def test_non_voting_member_is_left_out(self):  # Review Focus 3
         row = clone(by_uuid("270fc39a"))
         row["subagents"].append(dict(row["subagents"][0], name="shadow", non_voting=True))
