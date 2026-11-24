@@ -6,11 +6,13 @@ import argparse
 import contextlib
 import sqlite3
 import sys
+from datetime import datetime
 
-from . import ops
+from . import ops, report
 from .ledger import Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
 from .roborev import Roborev, RoborevError
+from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
 
@@ -83,6 +85,54 @@ def _cmd_record(args, ledger, roborev, stdin, out, err) -> int:
     return _report_check(args.job, result, out)
 
 
+def _refresh(ledger, roborev, err) -> list[str]:
+    """Sync before reading. A failed sync is a warning: the ledger still answers."""
+    try:
+        return ops.sync(ledger, roborev).skipped
+    except RoborevError as exc:
+        print(f"revpoll: could not refresh from roborev ({exc}); showing what the ledger holds", file=err)
+        return [f"review {uuid}: {reason}" for uuid, _, reason in ledger.unread()]
+
+
+def _date(text: str) -> str:
+    datetime.strptime(text, "%Y-%m-%d")
+    return text
+
+
+def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
+    try:
+        since = _date(args.since) if args.since else None
+        until = _date(args.until) if args.until else None
+    except ValueError:
+        print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
+        return INCOMPLETE
+    skipped = _refresh(ledger, roborev, err)
+    tables = report.build(
+        ledger.reviews(since=since, until=until, project=args.repo),
+        ledger.latest_verdicts(),
+        by_harness=args.by_harness,
+        min_samples=args.settings.min_samples,
+        aliases=args.settings.model_aliases,
+    )
+    render = report.render_json if args.json else report.render_text
+    out.write(render(tables, skipped))
+    return OK
+
+
+def _cmd_models(args, ledger, roborev, stdin, out, err) -> int:
+    _refresh(ledger, roborev, err)
+    seen = report.list_models(ledger.reviews(), args.settings.model_aliases)
+    if not seen:
+        print("No scored reviews yet.", file=out)
+        return OK
+    rows = [["Harness", "Reported as", "Counted as", "Reviews"]]
+    rows += [[m.harness, m.reported, m.chosen, str(m.reviews)] for m in seen]
+    widths = [max(len(r[i]) for r in rows) for i in range(4)]
+    for r in rows:
+        print("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(r)).rstrip(), file=out)
+    return OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="revpoll",
@@ -107,10 +157,23 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("job", type=int, help="roborev job id of the review")
     check.set_defaults(run=_cmd_check)
 
+    rep = sub.add_parser("report", help="print the scoreboard, one table per line-up")
+    rep.add_argument("--since", help="only reviews completed on or after this date (YYYY-MM-DD)")
+    rep.add_argument("--until", help="only reviews completed before this date (YYYY-MM-DD)")
+    rep.add_argument("--repo", help="only reviews of this project (roborev's project name)")
+    rep.add_argument("--by-harness", action="store_true",
+                     help="separate tables for the same model through different harnesses")
+    rep.add_argument("--json", action="store_true", help="print JSON instead of text")
+    rep.set_defaults(run=_cmd_report)
+
+    models = sub.add_parser("models", help="list reviewer models seen and how aliases map them")
+    models.set_defaults(run=_cmd_models)
+
     return parser
 
 
-def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, roborev=None) -> int:
+def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, roborev=None,
+         settings: Settings | None = None) -> int:
     stdin = stdin or sys.stdin
     out = stdout or sys.stdout
     err = stderr or sys.stderr
@@ -121,6 +184,12 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
             args = parser.parse_args(argv)
     except SystemExit as exc:  # --help, or a usage error
         return exc.code if isinstance(exc.code, int) else INCOMPLETE
+
+    if settings is None:
+        settings, warning = load_settings()
+        if warning:
+            print(f"revpoll: {warning}", file=err)
+    args.settings = settings
 
     owns_ledger = ledger is None
     try:
