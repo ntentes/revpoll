@@ -69,7 +69,8 @@ def _no_answer(timeout: float, daemon_log: pathlib.Path | None) -> str:
     loopback, so only the session that started the daemon can talk to it."""
     message = f"roborev did not answer within {timeout:g}s"
     try:
-        age = time.time() - daemon_log.stat().st_mtime if daemon_log else None
+        # Never negative: on a network home another machine's clock can run ahead of this one's.
+        age = max(0.0, time.time() - daemon_log.stat().st_mtime) if daemon_log else None
     except OSError:
         age = None
     if age is not None and age < DAEMON_ALIVE_SECONDS:

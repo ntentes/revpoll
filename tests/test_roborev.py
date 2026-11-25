@@ -188,6 +188,21 @@ class RoborevTests(unittest.TestCase):
             self.assertNotIn("another session", str(caught.exception))
             self.assertIn("roborev status", str(caught.exception))
 
+    def test_a_log_stamped_slightly_in_the_future_reads_as_just_written(self):
+        # On a network home, another machine's clock can run ahead of this one's.
+        def slow(argv, timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "daemon.log"
+            log.write_text("tick\n")
+            ahead = time.time() + 30
+            os.utime(log, (ahead, ahead))
+            with self.assertRaises(RoborevError) as caught:
+                Roborev(timeout=1, execute=slow, daemon_log=log).job_info(1)
+        self.assertIn("wrote its log 0s ago", str(caught.exception))
+        self.assertNotIn("-", str(caught.exception).split("wrote its log")[1].split("ago")[0])
+
     def test_failure_raises_with_stderr(self):
         with self.assertRaisesRegex(RoborevError, "daemon not running"):
             Roborev(FakeRun([(1, "", "daemon not running")])).job_info(1)

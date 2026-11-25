@@ -10,7 +10,7 @@ from revpoll.cli import main
 from revpoll.hook import Close, Decision, decide, find_closes, run_hook
 from revpoll.ledger import Ledger
 from revpoll.ops import CheckResult
-from revpoll.roborev import JobInfo
+from revpoll.roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, JobInfo
 from revpoll.settings import Settings
 
 from tests.helpers import R205, FakeRoborev, V
@@ -339,6 +339,16 @@ class HookCliTests(unittest.TestCase):
                     roborev=FakeRoborev(jobs={205: JobInfo(205, R205.uuid, "synthesis")}), settings=Settings())
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out.getvalue())["permissionDecision"], "deny")
+
+    def test_without_an_injected_client_the_hook_uses_its_own_short_limits(self):
+        led = Ledger(self.tmp / "ledger.db")
+        self.addCleanup(led.close)
+        with mock.patch("revpoll.cli.Roborev", return_value=FakeRoborev()) as made:
+            out, err = io.StringIO(), io.StringIO()
+            main(["hook"], stdin=io.StringIO(json.dumps(bash("git status"))), stdout=out, stderr=err,
+                 ledger=led, settings=Settings())
+        made.assert_called_once_with(timeout=HOOK_TIMEOUT_SECONDS, budget=HOOK_BUDGET_SECONDS)
+        self.assertLess(HOOK_BUDGET_SECONDS + 5, 30)  # roborev budget plus the ledger wait fits a 30s hook limit
 
     def test_unrelated_commands_never_touch_the_ledger(self):
         with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "never" / "ledger.db")}):
