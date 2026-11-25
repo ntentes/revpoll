@@ -296,6 +296,18 @@ class InstallStartsTheClockTests(BaselineCase):
         self.assertIn("revpoll baseline", out)
         self.assertIn("still starts from 2026-11-24T19:58:00Z", self.install())  # from then on it is kept
 
+    def test_an_inferred_start_is_described_without_naming_the_wrong_source(self):
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        led.upsert_review(R205)
+        led.add_verdicts([V(R205, 1, "invalid", None, "r")], {})
+        led.set_meta(SCORED_SINCE, "2026-11-25T09:00:00Z")  # later than the judged review
+        led._write("DELETE FROM meta WHERE key = ?", [(SCORING_STARTED,)])
+        led.close()
+        out = self.install()
+        self.assertIn("scoring starts from 2026-11-25T09:00:00Z", out)
+        self.assertIn("the later of", out)
+        self.assertNotIn("if nothing was judged", out)
+
     def test_a_ledger_path_under_an_unknown_user_is_an_ordinary_error(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
         with mock.patch.dict(os.environ, {"REVPOLL_DB": "~no-such-user-zz/ledger.db"}):
@@ -335,6 +347,9 @@ class InstallStartsTheClockTests(BaselineCase):
         self.assertTrue(settings.exists())
         self.assertIn("could not create the ledger", err.getvalue())
         self.assertNotIn("Scoring starts", out.getvalue())
+        # The ledger may exist where this session cannot see it: nothing here may prompt a reset.
+        self.assertNotIn("baseline now", err.getvalue())
+        self.assertIn("an existing ledger keeps its start", err.getvalue())
 
 
 if __name__ == "__main__":

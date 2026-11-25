@@ -369,8 +369,8 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                     elif opened.start_origin == EARLIER:
                         # That version recorded no start, so this one was worked out, not kept.
                         print(f"revpoll was already set up here by an earlier version, which recorded no "
-                              f"start: scoring starts from {start}, taken from its ledger (its first judged "
-                              "review, or the cutoff it was using if nothing was judged). "
+                              f"start: scoring starts from {start}, taken from its ledger (the later of "
+                              "its first judged review and the cutoff it was using, whichever it has). "
                               "`revpoll baseline <time>` moves it.", file=out)
                     else:
                         # An update or a reinstall: the first install's start stands.
@@ -385,8 +385,12 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                               "scoring start is unchanged. Run `revpoll baseline` to see it once the ledger "
                               "can be opened.", file=err)
                     else:
-                        print(f"revpoll: could not create the ledger ({exc}); scoring will start when it is "
-                              "first created, or set it with `revpoll baseline now`", file=err)
+                        # No ledger was seen, which is not proof that there is none (its folder may
+                        # be unreadable from here): say nothing that would prompt moving a start.
+                        print(f"revpoll: the hook is installed, but could not create the ledger ({exc}). "
+                              "A new ledger starts scoring when it is first created; an existing ledger "
+                              "keeps its start. Run `revpoll baseline` to see it once this is resolved.",
+                              file=err)
             else:
                 print(hook.uninstall_hook(target, args.agent), file=out)
         except (ValueError, OSError) as exc:

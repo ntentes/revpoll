@@ -76,11 +76,16 @@ found:
 `uninstall-hook` also leaves the ledger alone. To start over, either:
 
 - run `revpoll baseline now`. Unjudged reviews from before then drop out;
-  reviews you have recorded verdicts for stay on the scoreboard. `revpoll
-  report --since YYYY-MM-DD` leaves those out of one report.
-- or, with no session using it, move or delete the ledger file only:
-  `~/.revpoll/ledger.db`, or the path in `REVPOLL_DB`. That discards every
-  verdict. Leave `~/.revpoll/settings.json` in place; it holds your settings.
+  reviews you have recorded verdicts for stay on the scoreboard. (`revpoll
+  report --since YYYY-MM-DD` limits one report to reviews completed on or
+  after that UTC date.)
+- or discard everything: with no session using revpoll, delete the ledger,
+  `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`), together with any
+  `ledger.db-journal`, `ledger.db-wal` or `ledger.db-shm` beside it. To keep
+  a copy, move all of those files together, never the main file alone. Then
+  run `revpoll baseline` straight away: it creates the new ledger, and the
+  clock starts when it does, not when the old one was removed. Leave
+  `~/.revpoll/settings.json` in place; it holds your settings.
 
 ## How it fits your workflow
 
