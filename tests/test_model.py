@@ -139,6 +139,12 @@ class ParseTests(unittest.TestCase):
         single["review_type"] = None  # absent, null and empty all mean "not given"
         self.assertEqual(review_from_export(single).reviewers[0].review_type, "")
 
+    def test_completed_at_that_is_not_text_is_a_format_error(self):
+        row = clone(by_uuid("270fc39a"))
+        row["completed_at"] = 1764014415
+        with self.assertRaisesRegex(FormatError, "completed_at"):
+            review_from_export(row)
+
     def test_json_round_trip(self):
         r = review_from_export(by_uuid("270fc39a"))
         self.assertEqual(review_from_json(review_to_json(r)), r)

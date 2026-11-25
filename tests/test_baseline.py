@@ -10,7 +10,7 @@ from unittest import mock
 
 from revpoll.cli import main
 from revpoll.ledger import Ledger
-from revpoll.ops import SCORING_STARTED, scored_reviews, sync
+from revpoll.ops import SCORING_STARTED, scored_reviews, set_baseline, sync, unread_notes
 from revpoll.roborev import ExportPage, JobInfo
 from revpoll.settings import Settings
 
@@ -113,13 +113,39 @@ class BaselineCommandTests(BaselineCase):
 
     def test_now_and_bad_input(self):
         led = self.ledger()
-        self.assertEqual(self.run_cli(led, ["baseline", "now"])[0], 0)
-        self.assertNotEqual(led.get_meta(SCORING_STARTED), AFTER)
+        self.assertEqual(set_baseline(led, "now", now=lambda: "2030-01-02T03:04:05Z"), "2030-01-02T03:04:05Z")
+        self.assertEqual(led.get_meta(SCORING_STARTED), "2030-01-02T03:04:05Z")
+        self.assertEqual(self.run_cli(led, ["baseline", " NOW "])[0], 0)
+        self.assertRegex(led.get_meta(SCORING_STARTED), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         before = led.get_meta(SCORING_STARTED)
         code, _, err = self.run_cli(led, ["baseline", "last tuesday"])
         self.assertEqual(code, 1)
         self.assertIn("YYYY-MM-DD", err)
         self.assertEqual(led.get_meta(SCORING_STARTED), before)
+
+    def test_counts_read_naturally(self):
+        led = self.ledger(now="2026-11-24T19:58:00Z")
+        led.upsert_review(R205)
+        self.assertIn("1 review in the ledger is scored", self.run_cli(led, ["baseline"])[1])
+        led.upsert_review(R214)
+        self.assertIn("2 reviews in the ledger are scored", self.run_cli(led, ["baseline"])[1])
+
+    def test_nothing_pending_says_since_when(self):
+        led = self.ledger()
+        for review in ALL:  # closed, unjudged, and all from before the baseline
+            led.upsert_review(review)
+        out = self.run_cli(led, ["pending"])[1]
+        self.assertIn(f"Nothing pending among reviews completed since {AFTER}", out)
+        self.assertNotIn("every closed review", out)
+
+    def test_an_unreadable_review_that_is_scored_is_still_reported(self):
+        led = self.ledger()
+        led.upsert_review(R205)  # older than the baseline, but backfilled: it has a verdict
+        led.add_verdicts([V(R205, 1, "invalid", None, "r")], {})
+        row = clone(next(r for r in rows("export_panel_sample.json") if r["review_id"] == R205.uuid))
+        del row["document"]["findings"][0]["severity"]
+        led.save_unread(R205.uuid, json.dumps(row), "review: missing field 'severity'")
+        self.assertEqual(len(unread_notes(led)), 1)
 
     def test_report_says_when_scoring_started(self):
         led = self.ledger(now="2026-11-24T19:58:00Z")
@@ -144,6 +170,19 @@ class InstallStartsTheClockTests(BaselineCase):
         self.addCleanup(led.close)
         self.assertIsNotNone(led.get_meta(SCORING_STARTED))
         self.assertIn("Scoring starts", out.getvalue())
+
+    def test_install_hook_says_so_when_the_ledger_cannot_be_created(self):
+        settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
+        blocker = pathlib.Path(self._tmp.name) / "a-directory"
+        blocker.mkdir()
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(blocker)}):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["install-hook", "--settings", str(settings)], stdin=io.StringIO(""), stdout=out,
+                        stderr=err, settings=Settings())
+        self.assertEqual(code, 0)  # the hook itself is installed
+        self.assertTrue(settings.exists())
+        self.assertIn("could not create the ledger", err.getvalue())
+        self.assertNotIn("Scoring starts", out.getvalue())
 
 
 if __name__ == "__main__":

@@ -88,10 +88,13 @@ def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
                 print(f"  {line}", file=out)
 
     if not found:
+        # Say what was looked at: reviews from before the baseline are left out, not judged.
+        scope = f"reviews completed since {ops.baseline(ledger)}"
         if skipped:
-            print("Nothing pending among the reviews revpoll could read.", file=out)
+            print(f"Nothing pending among {scope} that revpoll could read.", file=out)
         else:
-            print("Nothing pending: every closed review's findings have a final verdict.", file=out)
+            print(f"Nothing pending among {scope}: each closed one has a final verdict for every "
+                  "finding.", file=out)
         report_skipped()
         return OK
     noun = "review has" if len(found) == 1 else "reviews have"
@@ -175,10 +178,9 @@ def _cmd_baseline(args, ledger, roborev, stdin, out, err) -> int:
             print(f"revpoll: {exc}", file=err)
             return INCOMPLETE
     count = len(ops.scored_reviews(ledger))
-    noun = "review" if count == 1 else "reviews"
+    scored = "1 review in the ledger is scored" if count == 1 else f"{count} reviews in the ledger are scored"
     print(f"Scoring reviews completed since {ops.baseline(ledger)}.", file=out)
-    print(f"{count} {noun} in the ledger are scored; older ones count only if verdicts were recorded "
-          "for them.", file=out)
+    print(f"{scored}; older ones count only if verdicts were recorded for them.", file=out)
     return OK
 
 
@@ -330,12 +332,16 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                 print(hook.install_hook(target, hook.hook_command(args.agent), args.agent), file=out)
                 # Installing is when revpoll starts here: create the ledger now, so that scoring
                 # starts from this moment and not from whenever the first review is closed.
-                with contextlib.suppress(sqlite3.Error, OSError):
+                try:
                     opened = ledger or Ledger(default_ledger_path())
                     print(f"Scoring starts from {ops.baseline(opened)}: reviews completed before then "
                           "are not counted unless you record verdicts for them.", file=out)
                     if ledger is None:
                         opened.close()
+                except (sqlite3.Error, OSError) as exc:
+                    # The hook is installed and fails open; say plainly that the clock has not started.
+                    print(f"revpoll: could not create the ledger ({exc}); scoring will start when it is "
+                          "first created, or set it with `revpoll baseline`", file=err)
             else:
                 print(hook.uninstall_hook(target, args.agent), file=out)
         except (ValueError, OSError) as exc:

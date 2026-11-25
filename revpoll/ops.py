@@ -106,13 +106,15 @@ def unread_notes(ledger: Ledger) -> list[str]:
     not worth a warning on every report.
     """
     start = baseline(ledger)
+    judged = ledger.judged_review_ids()
     notes = []
     for uuid, raw_row, reason in ledger.unread():
         try:
             completed = json.loads(raw_row).get("completed_at")
         except (json.JSONDecodeError, AttributeError):
             completed = None
-        if isinstance(completed, str) and completed < start:
+        # A review with recorded verdicts is on the scoreboard whatever its date, so it is reported.
+        if isinstance(completed, str) and completed < start and uuid not in judged:
             continue
         notes.append(f"review {uuid}: {reason}")
     return notes

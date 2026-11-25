@@ -60,6 +60,14 @@ def _need(mapping: dict, key: str, where: str):
     return mapping[key]
 
 
+def _text(mapping: dict, key: str, where: str) -> str:
+    """A required field that must be text: it is compared and sorted as text later."""
+    value = _need(mapping, key, where)
+    if not isinstance(value, str):
+        raise FormatError(f"{where}: field '{key}' is not text")
+    return value
+
+
 def fingerprint(severity: str, location: str | None, problem: str) -> str:
     text = f"{severity}|{location or ''}|{problem}"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
@@ -226,7 +234,7 @@ def review_from_export(row: dict) -> Review | None:
         project=row.get("project") or "",
         commit=row.get("commit_sha"),
         branch=row.get("branch"),
-        completed_at=_need(row, "completed_at", where),
+        completed_at=_text(row, "completed_at", where),
         closed=bool(row.get("closed")),
         reviewers=reviewers,
         non_voting=len(members) - len(voting),

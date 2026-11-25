@@ -121,7 +121,9 @@ revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
   still be judged on purpose: `revpoll record <job>` works for any review.
 - The hook does not look at the baseline: closing any review with unrecorded
   findings is still blocked, and recording them makes that review count.
-- Reviews from before roborev v0.75 are never counted, whatever the baseline.
+- Nothing completed up to the last pre-v0.75 failing review is counted,
+  whatever the baseline. (Old passing reviews look like new ones; only the
+  old failing ones can be told apart.)
 - A ledger created by an earlier version of revpoll has its baseline set to
   its first judged review.
 
