@@ -103,6 +103,8 @@ line-up of the members that completed.
 | Valid | (fix + decline) / judged |
 | Fix rate | fix / judged |
 | Unique valid | Valid findings only this model raised |
+| Missed valid | Valid findings in the line-up that this model did not raise |
+| Passed | Reviews in which this model raised nothing, as "2 of 4" |
 | Invalid/review | Noise: invalid findings per review |
 | valid by impact | Valid findings at each impact level |
 | severity calibration | The reviewer's own label against the recorded impact: over-rated, matched, under-rated |

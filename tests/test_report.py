@@ -98,6 +98,30 @@ class BuildTests(unittest.TestCase):
         self.assertIsNotNone(sol.median_duration_ms)
         self.assertIsNone(sol.cost_per_valid)
 
+    def test_passed_counts_reviews_where_the_reviewer_raised_nothing(self):
+        # Line-up of four reviews: both passed 208 and 211; on 214 only gpt-5.6-sol raised a finding.
+        sonnet, sol = TABLES[0].rows
+        self.assertEqual((sol.passed, sonnet.passed), (2, 3))
+        self.assertEqual(TABLES[1].rows[0].passed, 0)  # the solo review raised six findings
+
+    def test_missed_valid_counts_valid_findings_only_others_raised(self):
+        sonnet, sol = TABLES[0].rows
+        # gpt-5.6-sol did not raise finding 7 of job 205, which was judged valid (decline, low)
+        self.assertEqual((sol.missed_valid, sol.missed_valid_by_impact["low"]), (1, 1))
+        # claude-sonnet did not raise the one finding on job 214, but that was judged invalid
+        self.assertEqual(sonnet.missed_valid, 0)
+        self.assertEqual(sum(sonnet.missed_valid_by_impact.values()), 0)
+        solo = TABLES[1].rows[0]
+        self.assertIsNone(solo.missed_valid)
+        self.assertIsNone(solo.missed_valid_by_impact)
+
+    def test_missed_valid_ignores_unjudged_and_unattributed_findings(self):
+        self.assertEqual([r.missed_valid for r in build([R205], {})[0].rows], [0, 0])  # nothing judged
+        unattributed = dataclasses.replace(
+            R205, findings=tuple(dataclasses.replace(f, raised_by=None, own_severity=None) for f in R205.findings)
+        )
+        self.assertEqual([r.missed_valid for r in build([unattributed], VERDICTS)[0].rows], [0, 0])
+
     def test_solo_row_has_no_comparison_fields(self):
         row = TABLES[1].rows[0]
         self.assertEqual((row.raised, row.judged, row.valid_rate), (6, 0, None))
@@ -207,6 +231,10 @@ class RenderTests(unittest.TestCase):
             "4 reviews",
             "low sample",
             "cost per valid finding: unavailable",
+            "Passed",
+            "3 of 4",
+            "Missed valid",
+            "missed valid:         1 (critical 0, high 0, medium 0, low 1)",
             "1 review skipped",
             "missing field 'severity'",
         ):
@@ -227,6 +255,7 @@ class RenderTests(unittest.TestCase):
         data = json.loads(render_json(TABLES, []))
         self.assertEqual(data["tables"][0]["rows"][1]["fix"], 4)
         self.assertEqual(data["tables"][0]["rows"][1]["shared_valid_by_count"], {"2": 5})
+        self.assertEqual((data["tables"][0]["rows"][1]["passed"], data["tables"][0]["rows"][1]["missed_valid"]), (2, 1))
         self.assertEqual(data["skipped"], [])
 
 

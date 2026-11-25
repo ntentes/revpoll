@@ -40,6 +40,9 @@ class Row:
     unique_valid_by_impact: dict[str, int] | None
     unique_valid_high_plus: int | None
     shared_valid_by_count: dict[int, int] | None
+    passed: int  # reviews in which this reviewer raised nothing at all
+    missed_valid: int | None  # valid findings in the line-up that this reviewer did not raise
+    missed_valid_by_impact: dict[str, int] | None
     over_rated: int
     matched: int
     under_rated: int
@@ -115,6 +118,8 @@ class _Tally:
     valid_by_impact: Counter = field(default_factory=Counter)
     unique_valid_by_impact: Counter = field(default_factory=Counter)
     shared_valid_by_count: Counter = field(default_factory=Counter)
+    passed: int = 0
+    missed_valid_by_impact: Counter = field(default_factory=Counter)
     durations: list = field(default_factory=list)
     costs: list = field(default_factory=list)
     cost_missing: bool = False
@@ -176,6 +181,7 @@ def _row(label: str, tally: _Tally, reviews: int, comparative: bool, min_samples
     if tally.costs and not tally.cost_missing and valid > 0:
         cost = sum(tally.costs) / valid
     unique_by_impact = {k: tally.unique_valid_by_impact[k] for k in IMPACT_ORDER}
+    missed_by_impact = {k: tally.missed_valid_by_impact[k] for k in IMPACT_ORDER}
     return Row(
         label=label,
         harness_reviews=dict(tally.harness_reviews),
@@ -198,6 +204,9 @@ def _row(label: str, tally: _Tally, reviews: int, comparative: bool, min_samples
         unique_valid_by_impact=unique_by_impact if comparative else None,
         unique_valid_high_plus=sum(unique_by_impact[k] for k in HIGH_PLUS) if comparative else None,
         shared_valid_by_count=dict(sorted(tally.shared_valid_by_count.items())) if comparative else None,
+        passed=tally.passed,
+        missed_valid=sum(missed_by_impact.values()) if comparative else None,
+        missed_valid_by_impact=missed_by_impact if comparative else None,
         over_rated=tally.over_rated,
         matched=tally.matched,
         under_rated=tally.under_rated,
@@ -235,6 +244,8 @@ def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict], by_ha
                 tally.harness_reviews[reviewer.harness] += 1
                 tally.reported_names[reviewer.model] += 1
                 tally.member_findings += reviewer.finding_count
+                if reviewer.finding_count == 0:
+                    tally.passed += 1
                 if reviewer.duration_ms is not None:
                     tally.durations.append(reviewer.duration_ms)
                 if reviewer.cost_usd is None:
@@ -248,8 +259,14 @@ def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict], by_ha
                 if finding.raised_by is None:
                     table.unattributed_findings += 1
                     continue
-                for index in set(finding.raised_by):
+                raisers = set(finding.raised_by)
+                for index in raisers:
                     _count_finding(tallies[labels[index]], finding, verdict)
+                if verdict is not None and verdict.verdict in VALID:
+                    # A valid finding that a reviewer in this line-up did not raise is one it missed.
+                    for index, label in enumerate(labels):
+                        if index not in raisers:
+                            tallies[label].missed_valid_by_impact[verdict.impact] += 1
         comparative = len(lineup) > 1
         table.rows = [_row(label, tallies[label], table.reviews, comparative, min_samples)
                       for label in sorted(lineup)]
@@ -314,15 +331,16 @@ def _table_text(table: Table) -> list[str]:
     ]
     header = ["Reviewer", "Raised", "Judged", "Fix", "Decline", "Invalid", "Valid", "Fix rate"]
     if comparative:
-        header.append("Unique valid")
-    header += ["Invalid/review", "Median time", ""]
+        header += ["Unique valid", "Missed valid"]
+    header += ["Passed", "Invalid/review", "Median time", ""]
     body = []
     for row in table.rows:
         cells = [row.label, str(row.raised), str(row.judged), str(row.fix), str(row.decline),
                  str(row.invalid), _percent(row.valid_rate), _percent(row.fix_rate)]
         if comparative:
-            cells.append(str(row.unique_valid))
-        cells += [f"{row.invalid_per_review:.2f}", _duration(row.median_duration_ms),
+            cells += [str(row.unique_valid), str(row.missed_valid)]
+        cells += [f"{row.passed} of {table.reviews}", f"{row.invalid_per_review:.2f}",
+                  _duration(row.median_duration_ms),
                   "(low sample)" if row.low_sample else ""]
         body.append(cells)
     lines += _grid(header, body)
@@ -346,6 +364,7 @@ def _table_text(table: Table) -> list[str]:
                 f"high or critical: {row.unique_valid_high_plus}"
             )
             lines.append(f"    shared valid:         {shared}")
+            lines.append(f"    missed valid:         {row.missed_valid} ({_levels(row.missed_valid_by_impact)})")
         rates = ", ".join(f"{label} {_percent(rate)}" for label, rate in row.invalid_rate_by_label.items()) or "-"
         lines.append(
             f"    severity calibration: over-rated {row.over_rated}, matched {row.matched}, "
