@@ -139,6 +139,17 @@ class ParseTests(unittest.TestCase):
         single["review_type"] = None  # absent, null and empty all mean "not given"
         self.assertEqual(review_from_export(single).reviewers[0].review_type, "")
 
+    def test_a_review_with_no_model_is_named_after_its_harness(self):
+        # Older roborev reviews ran on the agent's default model and recorded none.
+        single = clone(rows("export_single.json")[0])
+        single["model"] = None
+        self.assertEqual(review_from_export(single).reviewers[0].model, "copilot-default")
+        panel = clone(by_uuid("270fc39a"))
+        panel["subagents"][1]["model"] = ""
+        r = review_from_export(panel)
+        self.assertEqual([x.model for x in r.reviewers], ["gpt-5.6-sol", "claude-code-default"])
+        self.assertEqual(r.findings[6].raised_by, (1,))  # attribution is unaffected
+
     def test_completed_at_that_is_not_text_is_a_format_error(self):
         row = clone(by_uuid("270fc39a"))
         row["completed_at"] = 1764014415

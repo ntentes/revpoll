@@ -193,7 +193,30 @@ Redirect `--json` output to keep a copy.
   wins over a string. Aliases apply when the report is built, so changing one
   regroups past results. `revpoll models` shows the spellings in the ledger.
 
-The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`).
+The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`). It uses
+SQLite's rollback journal, which is safe on a home directory shared between
+machines; a ledger created in WAL mode by an earlier version is converted the
+next time it is opened.
+
+## When roborev does not answer
+
+revpoll reads reviews through the `roborev` command, which talks to roborev's
+daemon. Each call is given 20 seconds, or 8 inside a hook, so that a hook
+answers well within its harness's own limit. If roborev does not answer:
+
+- `report`, `models` and `pending` say so and show what the ledger already
+  holds; `findings`, `record` and `check` stop with the reason.
+- The hook lets the close through with a one-line warning.
+- If roborev's daemon wrote its log in the last two minutes, the message says
+  the daemon is alive but out of reach. That is the case on a home directory
+  shared between machines, such as one Workbench session per pod: only the
+  session that started the daemon can reach it. Stop it there, or run revpoll
+  there.
+
+A review that recorded no model, as older roborev versions did when the
+harness's default model was used, is counted under `<harness>-default`, for
+example `copilot-default`. Map it to the real model with a `model_aliases`
+entry if you know which it was.
 
 ## Known gaps
 

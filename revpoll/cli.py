@@ -12,7 +12,7 @@ from datetime import datetime
 from . import hook, ops, report
 from .ledger import Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
-from .roborev import Roborev, RoborevError
+from .roborev import HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
@@ -205,7 +205,9 @@ def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
     def check_job(job_id: int) -> ops.CheckResult:
         opened = ledger or Ledger(default_ledger_path())
         try:
-            return ops.check(job_id, opened, roborev or Roborev())
+            # A hook must answer well inside the harness's own time limit, so roborev gets less
+            # time here than in an interactive command.
+            return ops.check(job_id, opened, roborev or Roborev(timeout=HOOK_TIMEOUT_SECONDS))
         finally:
             if ledger is None:
                 opened.close()

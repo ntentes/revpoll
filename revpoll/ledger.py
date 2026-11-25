@@ -94,12 +94,17 @@ class Ledger:
             self._initialise()
 
     def _initialise(self) -> None:
-        # Switching a brand-new file to WAL does not honour the busy timeout, so two sessions
-        # creating the ledger at the same moment collide. Wait and try again.
+        # The rollback journal, not WAL: the ledger may sit on a network home directory shared
+        # by several hosts, and WAL needs shared memory that hosts do not share. The rollback
+        # journal needs only file locks. A ledger made in WAL mode by an earlier version is
+        # converted here, which needs the file to itself for a moment.
+        #
+        # Changing the journal mode does not honour the busy timeout, so two sessions opening
+        # the ledger at the same moment collide. Wait and try again.
         deadline = time.monotonic() + INIT_WAIT_SECONDS
         while True:
             try:
-                self._db.execute("PRAGMA journal_mode=WAL")
+                self._db.execute("PRAGMA journal_mode=DELETE")
                 self._db.executescript(SCHEMA)
                 self._start_scoring()
                 self._db.commit()

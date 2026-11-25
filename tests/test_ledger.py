@@ -92,6 +92,46 @@ class JobFactsTests(LedgerCase):
         self.assertEqual([r.review_type for r in self.led.get_review(R205.uuid).reviewers], ["default", "default"])
 
 
+class JournalModeTests(unittest.TestCase):
+    """The ledger may live on a network home shared by several hosts, where SQLite's WAL mode
+    is unsafe: it needs shared memory, which hosts do not share. The rollback journal needs
+    only file locks."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = pathlib.Path(self._tmp.name) / "ledger.db"
+
+    def mode(self):
+        db = sqlite3.connect(self.path)
+        try:
+            return db.execute("PRAGMA journal_mode").fetchone()[0]
+        finally:
+            db.close()
+
+    def test_a_new_ledger_uses_the_rollback_journal(self):
+        Ledger(self.path, now=early).close()
+        self.assertEqual(self.mode(), "delete")
+        self.assertFalse(self.path.with_name("ledger.db-wal").exists())
+        self.assertFalse(self.path.with_name("ledger.db-shm").exists())
+
+    def test_a_wal_ledger_from_an_earlier_version_is_converted_and_keeps_its_data(self):
+        old = sqlite3.connect(self.path)
+        old.execute("PRAGMA journal_mode=WAL")
+        old.execute("CREATE TABLE verdicts (id INTEGER PRIMARY KEY AUTOINCREMENT, review_uuid TEXT NOT NULL, "
+                    "job_id INTEGER, finding INTEGER NOT NULL, fingerprint TEXT NOT NULL, verdict TEXT NOT NULL, "
+                    "impact TEXT, reason TEXT NOT NULL, recorded_at TEXT NOT NULL, snapshot TEXT)")
+        old.execute("INSERT INTO verdicts (review_uuid, finding, fingerprint, verdict, reason, recorded_at) "
+                    "VALUES ('u-1', 1, 'f', 'invalid', 'r', '2026-11-24T12:00:00Z')")
+        old.commit()
+        old.close()
+        self.assertEqual(self.mode(), "wal")
+        led = Ledger(self.path, now=early)
+        self.addCleanup(led.close)
+        self.assertEqual(self.mode(), "delete")
+        self.assertEqual(led.latest_verdicts("u-1")[("u-1", 1)].verdict, "invalid")
+
+
 class FirstOpenTests(unittest.TestCase):
     def test_sessions_opening_a_new_ledger_together_all_succeed(self):
         for _ in range(15):

@@ -108,11 +108,23 @@ def _review_type(entry: dict, where: str) -> str:
     return value
 
 
+def _model_name(entry: dict, where: str) -> str:
+    """The reviewer's model. A review that recorded none ran on its harness's default model,
+    which roborev did not note; it is named "<harness>-default" so that it has a row of its
+    own, and can be mapped to the real model with an alias."""
+    model = entry.get("model")
+    if model is None or model == "":
+        return f"{_need(entry, 'agent', where)}-default"
+    if not isinstance(model, str):
+        raise FormatError(f"{where}: field 'model' is not text")
+    return model
+
+
 def _reviewer_from_member(member: dict, where: str) -> Reviewer:
     return Reviewer(
         name=member.get("name") or "",
         harness=_need(member, "agent", where),
-        model=_need(member, "model", where),
+        model=_model_name(member, where),
         review_type=_review_type(member, where),
         verdict=member.get("verdict") or "",
         finding_count=len(_member_findings(member)),
@@ -177,7 +189,7 @@ def review_from_export(row: dict) -> Review | None:
             Reviewer(
                 name="",
                 harness=_need(row, "agent", where),
-                model=_need(row, "model", where),
+                model=_model_name(row, where),
                 review_type=_review_type(row, where),
                 verdict=row.get("verdict") or "",
                 finding_count=len(raw_findings),

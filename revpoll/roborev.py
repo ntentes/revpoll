@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import subprocess
+import time
 from dataclasses import dataclass
 from typing import Callable
 
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 20  # per roborev call; a healthy daemon answers in well under a second
+HOOK_TIMEOUT_SECONDS = 8  # inside a harness hook, which is itself given about 30 seconds
 PAGE_SIZE = 200  # reviews per roborev call, so one slow export cannot use up the whole timeout
+DAEMON_ALIVE_SECONDS = 120  # roborev's daemon writes its log about once a minute
 
 Runner = Callable[[list[str]], tuple[int, str, str]]
+Executor = Callable[[list[str], float], tuple[int, str, str]]
 
 
 class RoborevError(Exception):
@@ -32,24 +37,50 @@ class ExportPage:
     next_cursor: str | None
 
 
-def _run(argv: list[str]) -> tuple[int, str, str]:
+def default_daemon_log() -> pathlib.Path:
+    data_dir = os.environ.get("ROBOREV_DATA_DIR")
+    return (pathlib.Path(data_dir).expanduser() if data_dir else pathlib.Path.home() / ".roborev") / "daemon.log"
+
+
+def _execute(argv: list[str], timeout: float) -> tuple[int, str, str]:
     # Run from the home directory: outside a repository roborev never mistakes a job id for a git ref.
-    try:
-        done = subprocess.run(
-            argv, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, cwd=pathlib.Path.home()
-        )
-    except FileNotFoundError as exc:
-        raise RoborevError("roborev is not installed or not on PATH") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise RoborevError(f"roborev did not answer within {TIMEOUT_SECONDS}s") from exc
-    except OSError as exc:  # present but not runnable, for one
-        raise RoborevError(f"roborev could not be run: {exc}") from exc
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=pathlib.Path.home())
     return done.returncode, done.stdout, done.stderr
 
 
+def _no_answer(timeout: float, daemon_log: pathlib.Path | None) -> str:
+    """Why roborev may not have answered. A daemon that is alive but out of reach is the case
+    worth naming: on a home directory shared between machines, each machine has its own
+    loopback, so only the session that started the daemon can talk to it."""
+    message = f"roborev did not answer within {timeout:g}s"
+    try:
+        age = time.time() - daemon_log.stat().st_mtime if daemon_log else None
+    except OSError:
+        age = None
+    if age is not None and age < DAEMON_ALIVE_SECONDS:
+        return (f"{message}; its daemon is alive (it wrote its log {age:.0f}s ago) but cannot be reached "
+                "from here. On a home directory shared between machines it belongs to another session: "
+                "stop it there, or run revpoll there")
+    return f"{message}; check that its daemon is running with `roborev status`"
+
+
+def _run(argv: list[str], timeout: float = TIMEOUT_SECONDS, execute: Executor = _execute,
+         daemon_log: pathlib.Path | None = None) -> tuple[int, str, str]:
+    try:
+        return execute(argv, timeout)
+    except FileNotFoundError as exc:
+        raise RoborevError("roborev is not installed or not on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RoborevError(_no_answer(timeout, daemon_log)) from exc
+    except OSError as exc:  # present but not runnable, for one
+        raise RoborevError(f"roborev could not be run: {exc}") from exc
+
+
 class Roborev:
-    def __init__(self, run: Runner | None = None):
-        self._run = run or _run
+    def __init__(self, run: Runner | None = None, timeout: float = TIMEOUT_SECONDS,
+                 execute: Executor = _execute, daemon_log: pathlib.Path | None = None):
+        log = daemon_log or default_daemon_log()
+        self._run = run or (lambda argv: _run(argv, timeout, execute, log))
 
     def _json(self, argv: list[str]) -> dict:
         code, out, err = self._run(argv)

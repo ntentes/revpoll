@@ -441,6 +441,26 @@ this rule gets its baseline from its first judged review, so nothing already
 scored drops out. Unreadable reviews from before the baseline are not reported
 as skipped. The report states the baseline in use.
 
+### A home directory shared between machines
+
+Found on Posit Workbench, where each session is a separate pod with its own
+loopback but the same network-mounted `$HOME`:
+
+- The ledger uses SQLite's rollback journal. WAL needs shared memory, which
+  separate hosts do not share, so two sessions writing a WAL ledger on a
+  shared home can lose writes or corrupt it. A WAL ledger from an earlier
+  version is converted on open.
+- roborev's daemon listens on one pod's loopback, so `roborev` hangs in every
+  other session. Each roborev call gets 20 seconds, 8 inside a hook, and when
+  it runs out and the daemon's log was written in the last two minutes, the
+  error says the daemon belongs to another session.
+- Making roborev itself reachable from every session is roborev's to solve
+  and is out of scope here. The ledger is keyed on review ids, never on job
+  numbers, so it stays valid if each session later runs its own daemon.
+
+A review whose `model` is null or empty is named `<harness>-default` instead
+of being treated as unreadable.
+
 ### Catching up without a hook
 
 `revpoll pending` lists reviews that were closed while findings still lack a

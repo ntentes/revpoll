@@ -1,6 +1,9 @@
 import json
+import os
 import pathlib
+import subprocess
 import tempfile
+import time
 import unittest
 
 from revpoll.roborev import Roborev, RoborevError
@@ -116,6 +119,33 @@ class RoborevTests(unittest.TestCase):
             binary.chmod(0o644)  # present, but not executable
             with self.assertRaises(RoborevError):
                 default_runner([str(binary), "status"])
+
+    def test_timeout_is_passed_to_the_runner_and_named_in_the_error(self):
+        seen = []
+
+        def slow(argv, timeout):
+            seen.append(timeout)
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with self.assertRaisesRegex(RoborevError, "did not answer within 7s"):
+            Roborev(run=None, timeout=7, execute=slow).job_info(1)
+        self.assertEqual(seen, [7])
+
+    def test_unreachable_daemon_that_is_alive_elsewhere_is_named(self):
+        def slow(argv, timeout):
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = pathlib.Path(tmp) / "daemon.log"
+            log.write_text("tick\n")  # written just now: some daemon is alive on this data directory
+            with self.assertRaisesRegex(RoborevError, "another session"):
+                Roborev(timeout=1, execute=slow, daemon_log=log).job_info(1)
+            old = time.time() - 3600
+            os.utime(log, (old, old))  # an hour old: no daemon is running anywhere
+            with self.assertRaises(RoborevError) as caught:
+                Roborev(timeout=1, execute=slow, daemon_log=log).job_info(1)
+            self.assertNotIn("another session", str(caught.exception))
+            self.assertIn("roborev status", str(caught.exception))
 
     def test_failure_raises_with_stderr(self):
         with self.assertRaisesRegex(RoborevError, "daemon not running"):
