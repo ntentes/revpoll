@@ -213,14 +213,21 @@ def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
     client = roborev or Roborev(timeout=HOOK_TIMEOUT_SECONDS, budget=HOOK_BUDGET_SECONDS)
     deadline = _clock() + HOOK_DEADLINE_SECONDS
     opened: list[Ledger] = []  # the hook's own ledger, opened on the first close and reused
+    open_failure: list[Exception] = []  # or why it could not be opened, so it is tried only once
 
     def check_job(job_id: int) -> ops.CheckResult:
         # One overall limit for the invocation: past it, the remaining closes fail open.
         if _clock() > deadline:
             raise TimeoutError(f"revpoll ran out of time ({HOOK_DEADLINE_SECONDS}s) before checking this review")
+        if open_failure:
+            raise open_failure[0]
         if ledger is None and not opened:
-            opened.append(Ledger(default_ledger_path(), busy_timeout=HOOK_LEDGER_WAIT_SECONDS,
-                                 init_wait=HOOK_LEDGER_WAIT_SECONDS, convert_wait=1))
+            try:
+                opened.append(Ledger(default_ledger_path(), busy_timeout=HOOK_LEDGER_WAIT_SECONDS,
+                                     init_wait=HOOK_LEDGER_WAIT_SECONDS, convert_wait=1))
+            except Exception as exc:  # noqa: BLE001 - remembered: every retry could wait on the same lock
+                open_failure.append(exc)
+                raise
         return ops.check(job_id, ledger or opened[0], client)
 
     agent = args.agent

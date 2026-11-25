@@ -2,6 +2,7 @@ import io
 import json
 import os
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -361,6 +362,19 @@ class HookCliTests(unittest.TestCase):
                  settings=Settings())
         self.assertEqual(opened.call_count, 1)
         self.assertEqual(opened.call_args.kwargs["busy_timeout"], 3)
+
+    def test_a_ledger_that_cannot_be_opened_is_tried_once_per_command(self):
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "ledger.db")}), \
+                mock.patch("revpoll.cli.Ledger", side_effect=sqlite3.OperationalError("database is locked")) as opened:
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["hook"],
+                        stdin=io.StringIO(json.dumps(bash("roborev close 1; roborev close 2; roborev close 3"))),
+                        stdout=out, stderr=err, roborev=FakeRoborev(), settings=Settings())
+        self.assertEqual(code, 0)
+        self.assertEqual(opened.call_count, 1)  # not once per close: each try can wait on the lock
+        message = json.loads(out.getvalue())["systemMessage"]
+        for job in (1, 2, 3):
+            self.assertIn(f"review {job} not checked (database is locked)", message)
 
     def test_the_hook_stops_checking_when_its_time_is_up(self):
         led = Ledger(self.tmp / "ledger.db")

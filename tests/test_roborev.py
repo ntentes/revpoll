@@ -152,6 +152,12 @@ class RoborevTests(unittest.TestCase):
         run = FakeRun([(1, "", "invalid cursor token"), (0, page([]), "")])
         Roborev(run).export(cursor="saved")
         self.assertEqual(len(run.calls), 2)
+        # the word appearing only inside the request URL of a connection error is not a complaint
+        dropped = 'Error: Get "http://127.0.0.1:7373/api/export/reviews?cursor=abc&limit=200": EOF'
+        run = FakeRun([(1, "", dropped)])
+        with self.assertRaisesRegex(RoborevError, "EOF"):
+            Roborev(run).export(cursor="saved")
+        self.assertEqual(len(run.calls), 1)
 
     def test_calls_share_one_time_budget(self):
         clock = [0.0]

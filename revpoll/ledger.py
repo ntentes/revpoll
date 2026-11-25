@@ -100,8 +100,10 @@ class Ledger:
         self._db = self._connect()
         try:
             with self._lock:
-                self._initialise(init_wait)
+                # Leave WAL before anything is written: a ledger that has to be refused must be
+                # refused untouched.
                 self._leave_wal(convert_wait)
+                self._initialise(init_wait)
         except BaseException:
             # Do not leave a half-opened connection behind: it can hold a lock that stops the
             # next attempt, here or in another session.

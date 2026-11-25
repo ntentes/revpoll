@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import subprocess
 import time
 from dataclasses import dataclass
@@ -170,7 +171,9 @@ class Roborev:
                 # Drop the cursor only when roborev says the cursor is the problem: exit code 3 is
                 # its "cursor from another database", and other rejections name the cursor. Any
                 # other failure, such as roborev giving up on its own daemon, is raised as it is.
-                rejected = failure.code == CURSOR_REJECTED or "cursor" in failure.detail.lower()
+                # The request's own URL carries a cursor parameter, so URLs are left out of the search.
+                said = re.sub(r"\S+://\S+", "", failure.detail).lower()
+                rejected = failure.code == CURSOR_REJECTED or "cursor" in said
                 if not (may_drop_cursor and rejected):
                     raise
                 may_drop_cursor = False

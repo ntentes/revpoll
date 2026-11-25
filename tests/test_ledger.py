@@ -159,6 +159,12 @@ class BusyLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(sqlite3.OperationalError, "in use"):
             Ledger(self.path, now=early, convert_wait=0.3)
         self.assertLess(time.monotonic() - started, 5)
+        # Refused means untouched: nothing was written to the ledger while it was still in WAL.
+        # (Looked at through a fresh connection: the reader's own snapshot predates any write.)
+        fresh = sqlite3.connect(self.path)
+        tables = {name for (name,) in fresh.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        fresh.close()
+        self.assertEqual(tables, {"marker"})
         reader.close()
         led = Ledger(self.path, now=early)  # nobody else has it now: converted
         self.addCleanup(led.close)
