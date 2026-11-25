@@ -9,8 +9,8 @@ import unittest
 from unittest import mock
 
 from revpoll.cli import main
-from revpoll.ledger import Ledger
-from revpoll.ops import SCORING_STARTED, scored_reviews, set_baseline, sync, unread_notes
+from revpoll.ledger import EARLIER, KEPT, NEW, Ledger
+from revpoll.ops import SCORED_SINCE, SCORING_STARTED, baseline, scored_reviews, set_baseline, sync, unread_notes
 from revpoll.roborev import ExportPage, JobInfo
 from revpoll.settings import Settings
 
@@ -82,6 +82,50 @@ class StartTests(BaselineCase):
         scored = {r.uuid for r in scored_reviews(reopened)}
         self.assertNotIn(R202.uuid, scored)  # completed before the first judged review
         self.assertIn(R214.uuid, scored)  # completed after it
+
+    def older(self, cutoff=None, judged=()):
+        """A ledger as a version from before the start was recorded left it, then closed."""
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        for review in ALL:
+            led.upsert_review(review)
+        if judged:
+            led.add_verdicts([V(review, 1, "invalid", None, "r") for review in judged], {})
+        if cutoff:
+            led.set_meta(SCORED_SINCE, cutoff)
+        led._write("DELETE FROM meta WHERE key = ?", [(SCORING_STARTED,)])
+        led.close()
+
+    def test_an_earlier_ledger_with_nothing_judged_keeps_the_cutoff_it_had(self):
+        # The cutoff is all an earlier install had for a start, and it may have been set by hand.
+        self.older(cutoff="2026-11-24T19:58:00Z")
+        reopened = self.ledger(now=AFTER)
+        self.assertEqual(reopened.get_meta(SCORING_STARTED), "2026-11-24T19:58:00Z")
+        self.assertEqual(baseline(reopened), "2026-11-24T19:58:00Z")
+        scored = {r.uuid for r in scored_reviews(reopened)}
+        self.assertNotIn(R202.uuid, scored)  # completed 19:56
+        self.assertIn(R205.uuid, scored)  # completed 20:00: still pending after the update, not dropped
+
+    def test_an_earlier_ledger_with_judged_reviews_starts_at_the_first_of_them_despite_an_older_cutoff(self):
+        # An automatic cutoff can be long before revpoll was installed; the first judged review is not.
+        self.older(cutoff="2026-11-01T00:00:00Z", judged=[R205])
+        self.assertEqual(self.ledger(now=AFTER).get_meta(SCORING_STARTED), R205.completed_at)
+
+    def test_an_earlier_ledger_with_no_trace_of_use_starts_now(self):
+        self.older()
+        self.assertEqual(self.ledger(now=AFTER).get_meta(SCORING_STARTED), AFTER)
+
+    def test_the_ledger_says_whether_the_start_is_new_or_was_already_there(self):
+        self.assertEqual(self.ledger().start_origin, NEW)
+        self.assertEqual(self.ledger().start_origin, KEPT)  # opened again, as after an update
+
+    def test_a_start_taken_from_an_earlier_install_is_not_called_new(self):
+        self.older(cutoff="2026-11-24T19:58:00Z")
+        self.assertEqual(self.ledger(now=AFTER).start_origin, EARLIER)
+        self.assertEqual(self.ledger(now=AFTER).start_origin, KEPT)
+
+    def test_an_earlier_ledger_with_no_trace_of_use_is_new(self):
+        self.older()
+        self.assertEqual(self.ledger(now=AFTER).start_origin, NEW)
 
     def test_unreadable_reviews_from_before_the_start_are_not_reported(self):
         led = self.ledger(now="2026-11-24T19:58:00Z")
@@ -186,6 +230,44 @@ class InstallStartsTheClockTests(BaselineCase):
         self.addCleanup(led.close)
         self.assertIsNotNone(led.get_meta(SCORING_STARTED))
         self.assertIn("Scoring starts", out.getvalue())
+
+    def install(self):
+        settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.path)}):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["install-hook", "--settings", str(settings)], stdin=io.StringIO(""), stdout=out,
+                        stderr=err, settings=Settings())
+        self.assertEqual(code, 0)
+        return out.getvalue()
+
+    def test_a_first_install_says_that_scoring_starts_now(self):
+        out = self.install()
+        self.assertIn("Scoring starts from", out)
+        self.assertNotIn("already", out)
+
+    def test_installing_again_keeps_the_start_and_says_so(self):
+        self.ledger(now="2026-11-01T00:00:00Z").close()  # the first install, some time ago
+        out = self.install()  # an update or a reinstall, now
+        self.assertIn("already set up", out)
+        self.assertIn("still starts from 2026-11-01T00:00:00Z", out)
+        self.assertNotIn("Scoring starts from", out)
+        self.assertIn("revpoll baseline now", out)  # how to start afresh, if that is what was wanted
+        self.assertEqual(self.ledger().get_meta(SCORING_STARTED), "2026-11-01T00:00:00Z")
+
+    def test_installing_twice_in_a_row_keeps_the_first_start(self):
+        self.install()
+        first = self.ledger().get_meta(SCORING_STARTED)
+        self.assertIn(f"still starts from {first}", self.install())
+        self.assertEqual(self.ledger().get_meta(SCORING_STARTED), first)
+
+    def test_installing_over_an_earlier_versions_ledger_keeps_its_start(self):
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        led.set_meta(SCORED_SINCE, "2026-11-24T19:58:00Z")
+        led._write("DELETE FROM meta WHERE key = ?", [(SCORING_STARTED,)])
+        led.close()
+        out = self.install()
+        self.assertIn("already set up", out)
+        self.assertIn("still starts from 2026-11-24T19:58:00Z", out)
 
     def test_a_ledger_path_under_an_unknown_user_is_an_ordinary_error(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"

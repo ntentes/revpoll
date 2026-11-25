@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
 
-from .ledger import SCORING_STARTED, TIME_FORMAT, Ledger, Verdict, utc_now
+from .ledger import SCORED_SINCE, SCORING_STARTED, TIME_FORMAT, Ledger, Verdict, utc_now
 from .model import Finding, FormatError, Review, is_legacy, review_from_export
 from .record import FINAL, parse_entries
 from .roborev import Roborev
@@ -41,9 +41,6 @@ def _store_row(ledger: Ledger, row: dict) -> bool:
         ledger.upsert_review(review)
     ledger.clear_unread(key)
     return review is not None
-
-
-SCORED_SINCE = "scored_since"
 
 
 def _note_legacy(ledger: Ledger, row: dict) -> None:

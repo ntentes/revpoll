@@ -56,6 +56,12 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # When revpoll started on this machine. Reviews completed before it were triaged, if at all,
 # without revpoll, so nothing recorded their verdicts and they must not count as unjudged.
 SCORING_STARTED = "scoring_started"
+SCORED_SINCE = "scored_since"  # the newest pre-v0.75 review; nothing up to it is scored
+
+# How this session came by the start of scoring: see Ledger.start_origin.
+NEW = "new"
+KEPT = "kept"
+EARLIER = "earlier install"
 
 
 def utc_now() -> str:
@@ -97,6 +103,9 @@ class Ledger:
         self._busy_timeout = busy_timeout
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
+        # NEW when this session started the clock, KEPT when a start was already recorded,
+        # EARLIER when it was taken from what an earlier version of revpoll left behind.
+        self.start_origin = KEPT
         self._db = self._connect()
         try:
             with self._lock:
@@ -120,8 +129,9 @@ class Ledger:
         while True:
             try:
                 self._db.executescript(SCHEMA)
-                self._start_scoring()
+                origin = self._start_scoring()
                 self._db.commit()
+                self.start_origin = origin
                 return
             except sqlite3.OperationalError as exc:
                 if "locked" not in str(exc) and "busy" not in str(exc):
@@ -161,20 +171,28 @@ class Ledger:
                 )
             time.sleep(0.05)
 
-    def _start_scoring(self) -> None:
-        """Record when scoring starts, once. A new ledger starts now.
+    def _start_scoring(self) -> str:
+        """Record when scoring starts, once, and say how it was arrived at.
 
-        A ledger made before this rule existed has no start recorded; it starts at its first
-        judged review, so that everything revpoll has already scored stays scored.
+        A start that is already recorded is kept: updating or reinstalling revpoll never moves
+        it. A new ledger starts now. A ledger made before the start was recorded keeps what the
+        earlier install was working from: its first judged review, so that everything revpoll has
+        already scored stays scored, or else the cutoff it had, which may have been set by hand.
+        Only a ledger with no trace of use starts now.
         """
         if self._db.execute("SELECT 1 FROM meta WHERE key = ?", (SCORING_STARTED,)).fetchone():
-            return
+            return KEPT
         first_judged = self._db.execute(
             "SELECT MIN(r.completed_at) FROM verdicts v JOIN reviews r ON r.uuid = v.review_uuid"
         ).fetchone()[0]
-        self._db.execute(
-            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (SCORING_STARTED, first_judged or self._now())
-        )
+        cutoff = self._db.execute("SELECT value FROM meta WHERE key = ?", (SCORED_SINCE,)).fetchone()
+        earlier = first_judged or (cutoff[0] if cutoff else None)
+        inserted = self._db.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (SCORING_STARTED, earlier or self._now())
+        ).rowcount
+        if not inserted:  # another session recorded it first
+            return KEPT
+        return EARLIER if earlier else NEW
 
     def judged_review_ids(self) -> set[str]:
         """Reviews that have at least one recorded verdict."""

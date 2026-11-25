@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 from . import hook, ops, report
-from .ledger import Ledger, default_ledger_path
+from .ledger import NEW, Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
 from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
@@ -358,8 +358,13 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                 # starts from this moment and not from whenever the first review is closed.
                 try:
                     opened = ledger or Ledger(default_ledger_path())
-                    print(f"Scoring starts from {ops.baseline(opened)}: reviews completed before then "
-                          "are not counted unless you record verdicts for them.", file=out)
+                    if opened.start_origin == NEW:
+                        print(f"Scoring starts from {ops.baseline(opened)}: reviews completed before then "
+                              "are not counted unless you record verdicts for them.", file=out)
+                    else:
+                        # An update or a reinstall: the first install's start stands.
+                        print(f"revpoll was already set up here: scoring still starts from "
+                              f"{ops.baseline(opened)}. `revpoll baseline now` starts it afresh.", file=out)
                     if ledger is None:
                         opened.close()
                 except (sqlite3.Error, OSError) as exc:

@@ -22,6 +22,9 @@ from that moment on. Reviews roborev made before revpoll was installed were
 triaged, if at all, without it, so they are left out of the report and of
 `pending` rather than shown as unjudged. See [Baseline](#baseline).
 
+Running `install-hook` again, after an update or a reinstall, keeps the
+baseline of the first install and says so. See [Update](#update).
+
 `install-hook` adds one pre-tool-use entry to that agent's hook config and
 keeps a one-time backup of any file it edits. `revpoll uninstall-hook [--agent
 NAME]` removes it. Install it for each agent you triage with.
@@ -43,6 +46,32 @@ by an older version.
 
 The commands themselves work from any agent that can run a shell. Only the
 hook is specific to a harness; without one, use `revpoll pending` to catch up.
+
+## Update
+
+Install the new version over the old one, then run `install-hook` again for
+each agent you use:
+
+```sh
+uv tool install --reinstall --refresh "git+ssh://git@github.com/ntentes/revpoll.git"
+# or: python3 -m pip install --user --force-reinstall "git+ssh://git@github.com/ntentes/revpoll.git"
+# or, for an editable install from a clone: git pull
+revpoll install-hook
+```
+
+The version number does not change between commits, so a plain upgrade may
+decide nothing is new; the forms above reinstall regardless.
+
+Updating and reinstalling leave `~/.revpoll` alone, so the ledger, its
+verdicts and its baseline carry over. `install-hook` reports which case it
+found:
+
+- "Scoring starts from ...": a first install; the clock starts now.
+- "revpoll was already set up here: scoring still starts from ...": the
+  baseline of the earlier install is kept.
+
+`uninstall-hook` also leaves the ledger alone. To start over, run `revpoll
+baseline now` (keeps the verdicts) or delete `~/.revpoll` (discards them).
 
 ## How it fits your workflow
 
@@ -124,8 +153,13 @@ revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
 - Nothing completed up to the last pre-v0.75 failing review is counted,
   whatever the baseline. (Old passing reviews look like new ones; only the
   old failing ones can be told apart.)
-- A ledger created by an earlier version of revpoll has its baseline set to
-  its first judged review.
+- Once set, the baseline moves only when you move it: updating or
+  reinstalling revpoll keeps it.
+- A ledger created by a version of revpoll from before the baseline existed
+  gets one the first time a newer version opens it: its first judged review,
+  or, if nothing was judged, the cutoff that version was using (`scored_since`
+  in the ledger, which some people set by hand). With neither, it starts at
+  that moment.
 
 Every report ends with the baseline in use.
 

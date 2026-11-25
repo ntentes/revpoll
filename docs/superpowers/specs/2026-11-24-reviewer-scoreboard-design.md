@@ -436,10 +436,15 @@ last pre-v0.75 review), or when at least one verdict has been recorded for it.
 The second clause keeps deliberate backfills and means the hook can stay
 unaware of the baseline: a review it makes the agent record becomes scored.
 
-`revpoll baseline [now|DATE|TIME]` shows or moves it. A ledger created before
-this rule gets its baseline from its first judged review, so nothing already
-scored drops out. Unreadable reviews from before the baseline are not reported
-as skipped. The report states the baseline in use.
+`revpoll baseline [now|DATE|TIME]` shows or moves it. Once recorded,
+the baseline is never moved by revpoll itself: an update or a reinstall opens
+the same ledger and keeps it, and `install-hook` says which case it found. A
+ledger created before this rule gets its baseline from its first judged
+review, so nothing already scored drops out; if nothing was judged, from the
+legacy cutoff the earlier version was using (it may have been set by hand);
+with neither, from the moment it is first opened. Unreadable reviews from
+before the baseline are not reported as skipped. The report states the
+baseline in use.
 
 ### A home directory shared between machines
 
