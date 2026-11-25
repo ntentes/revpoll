@@ -470,7 +470,10 @@ def install_hook(settings_path: pathlib.Path, command: str, agent: str = "claude
     for entry in entries:
         for hook in _own_hooks(entry, profile):
             hook[profile.command_key] = command
-            hook.update(dict(profile.extra))  # entries installed by an older revpoll gain the label
+            # An entry installed by an older revpoll gains what it lacks, such as the label.
+            # Values already there, such as a timeout the user changed, are left alone.
+            for key, value in profile.extra:
+                hook.setdefault(key, value)
             updated = True
     if not updated:
         hook = {"type": "command", profile.command_key: command, **dict(profile.extra)}

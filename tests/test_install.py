@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from revpoll.cli import main
-from revpoll.hook import hook_command, install_hook, uninstall_hook
+from revpoll.hook import default_settings_path, hook_command, install_hook, uninstall_hook
 from revpoll.settings import Settings
 
 LABEL = "revpoll: checking roborev review verdicts"
@@ -175,12 +175,28 @@ class InstallTests(unittest.TestCase):
         install_hook(self.p, "/x/bin/revpoll hook")
         self.assertEqual(read(self.p)["hooks"]["PreToolUse"], [ENTRY])
 
-    def test_copilot_entry_has_no_label_field(self):
-        # Copilot CLI documents no naming field; its hook is identified by the file, revpoll.json.
-        target = pathlib.Path(self._tmp.name) / "hooks" / "revpoll.json"
-        install_hook(target, "/x/bin/revpoll hook --agent copilot", agent="copilot")
-        self.assertNotIn("statusMessage", read(target)["hooks"]["preToolUse"][0])
-        self.assertEqual(target.name, "revpoll.json")
+    def test_copilot_hook_is_named_by_its_file(self):
+        # Copilot CLI documents no naming field, so the default file name is what identifies the hook.
+        self.assertEqual(default_settings_path("copilot").name, "revpoll.json")
+        self.assertEqual(default_settings_path("copilot").parent.name, "hooks")
+
+    def test_reinstalling_keeps_a_timeout_the_user_changed(self):
+        codex = pathlib.Path(self._tmp.name) / "hooks.json"
+        install_hook(codex, "/x/bin/revpoll hook --agent codex", agent="codex")
+        data = read(codex)
+        data["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] = 90
+        write(codex, data)
+        install_hook(codex, "/y/bin/revpoll hook --agent codex", agent="codex")
+        entry = read(codex)["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual((entry["timeout"], entry["statusMessage"]), (90, LABEL))
+
+        copilot = pathlib.Path(self._tmp.name) / "revpoll.json"
+        install_hook(copilot, "/x/bin/revpoll hook --agent copilot", agent="copilot")
+        data = read(copilot)
+        data["hooks"]["preToolUse"][0]["timeoutSec"] = 90
+        write(copilot, data)
+        install_hook(copilot, "/y/bin/revpoll hook --agent copilot", agent="copilot")
+        self.assertEqual(read(copilot)["hooks"]["preToolUse"][0]["timeoutSec"], 90)
 
     def test_hook_command_carries_the_agent(self):
         self.assertTrue(hook_command("codex").endswith("revpoll hook --agent codex"))
