@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 from . import hook, ops, report
-from .ledger import NEW, Ledger, default_ledger_path
+from .ledger import EARLIER, NEW, Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
 from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
@@ -356,21 +356,37 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                 print(hook.install_hook(target, hook.hook_command(args.agent), args.agent), file=out)
                 # Installing is when revpoll starts here: create the ledger now, so that scoring
                 # starts from this moment and not from whenever the first review is closed.
+                existed = False
                 try:
-                    opened = ledger or Ledger(default_ledger_path())
+                    if ledger is None:
+                        path = default_ledger_path()
+                        existed = path.is_file()
+                    opened = ledger or Ledger(path)
+                    start = ops.baseline(opened)
                     if opened.start_origin == NEW:
-                        print(f"Scoring starts from {ops.baseline(opened)}: reviews completed before then "
+                        print(f"Scoring starts from {start}: reviews completed before then "
                               "are not counted unless you record verdicts for them.", file=out)
+                    elif opened.start_origin == EARLIER:
+                        # That version recorded no start, so this one was worked out, not kept.
+                        print(f"revpoll was already set up here by an earlier version, which recorded no "
+                              f"start: scoring starts from {start}, taken from its ledger (its first judged "
+                              "review, or the cutoff it was using if nothing was judged). "
+                              "`revpoll baseline <time>` moves it.", file=out)
                     else:
                         # An update or a reinstall: the first install's start stands.
-                        print(f"revpoll was already set up here: scoring still starts from "
-                              f"{ops.baseline(opened)}. `revpoll baseline now` starts it afresh.", file=out)
+                        print(f"revpoll was already set up here: scoring still starts from {start}. "
+                              "`revpoll baseline now` starts it afresh.", file=out)
                     if ledger is None:
                         opened.close()
                 except (sqlite3.Error, OSError) as exc:
-                    # The hook is installed and fails open; say plainly that the clock has not started.
-                    print(f"revpoll: could not create the ledger ({exc}); scoring will start when it is "
-                          "first created, or set it with `revpoll baseline`", file=err)
+                    # The hook is installed and fails open; say plainly what is known about the clock.
+                    if existed:
+                        print(f"revpoll: the hook is installed, but could not open the ledger ({exc}); its "
+                              "scoring start is unchanged. Run `revpoll baseline` to see it once the ledger "
+                              "can be opened.", file=err)
+                    else:
+                        print(f"revpoll: could not create the ledger ({exc}); scoring will start when it is "
+                              "first created, or set it with `revpoll baseline now`", file=err)
             else:
                 print(hook.uninstall_hook(target, args.agent), file=out)
         except (ValueError, OSError) as exc:

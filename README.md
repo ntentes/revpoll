@@ -69,9 +69,18 @@ found:
 - "Scoring starts from ...": a first install; the clock starts now.
 - "revpoll was already set up here: scoring still starts from ...": the
   baseline of the earlier install is kept.
+- "... set up here by an earlier version, which recorded no start": the
+  baseline was worked out from that version's ledger. See
+  [Baseline](#baseline) for how, and check that it is the one you want.
 
-`uninstall-hook` also leaves the ledger alone. To start over, run `revpoll
-baseline now` (keeps the verdicts) or delete `~/.revpoll` (discards them).
+`uninstall-hook` also leaves the ledger alone. To start over, either:
+
+- run `revpoll baseline now`. Unjudged reviews from before then drop out;
+  reviews you have recorded verdicts for stay on the scoreboard. `revpoll
+  report --since YYYY-MM-DD` leaves those out of one report.
+- or, with no session using it, move or delete the ledger file only:
+  `~/.revpoll/ledger.db`, or the path in `REVPOLL_DB`. That discards every
+  verdict. Leave `~/.revpoll/settings.json` in place; it holds your settings.
 
 ## How it fits your workflow
 
@@ -153,8 +162,11 @@ revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
 - Nothing completed up to the last pre-v0.75 failing review is counted,
   whatever the baseline. (Old passing reviews look like new ones; only the
   old failing ones can be told apart.)
-- Once set, the baseline moves only when you move it: updating or
-  reinstalling revpoll keeps it.
+- Once set, the baseline is kept until you move it: updating or reinstalling
+  revpoll does not change it. The one thing that can still push the start of
+  scoring later is the rule above, if roborev later reports a pre-v0.75
+  failing review newer than the baseline; `revpoll baseline` shows the later
+  of the two.
 - A ledger created by a version of revpoll from before the baseline existed
   gets one the first time a newer version opens it: its first judged review,
   or, if nothing was judged, the cutoff that version was using (`scored_since`

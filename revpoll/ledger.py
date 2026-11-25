@@ -138,6 +138,9 @@ class Ledger:
                     raise
                 if time.monotonic() >= deadline:
                     raise
+                # Undo the attempt: left pending, its start would be committed by the next one and
+                # then read back as a start that was already there.
+                self._db.rollback()
                 time.sleep(0.05)
 
     def _leave_wal(self, wait: float) -> None:
@@ -178,7 +181,8 @@ class Ledger:
         it. A new ledger starts now. A ledger made before the start was recorded keeps what the
         earlier install was working from: its first judged review, so that everything revpoll has
         already scored stays scored, or else the cutoff it had, which may have been set by hand.
-        Only a ledger with no trace of use starts now.
+        With neither it starts now, even if it holds synced reviews: none of them was logged
+        through revpoll, and counting them all would bring back the history a start leaves out.
         """
         if self._db.execute("SELECT 1 FROM meta WHERE key = ?", (SCORING_STARTED,)).fetchone():
             return KEPT

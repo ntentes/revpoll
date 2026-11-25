@@ -4,6 +4,7 @@ import io
 import json
 import os
 import pathlib
+import sqlite3
 import tempfile
 import unittest
 from unittest import mock
@@ -110,7 +111,9 @@ class StartTests(BaselineCase):
         self.older(cutoff="2026-11-01T00:00:00Z", judged=[R205])
         self.assertEqual(self.ledger(now=AFTER).get_meta(SCORING_STARTED), R205.completed_at)
 
-    def test_an_earlier_ledger_with_no_trace_of_use_starts_now(self):
+    def test_an_earlier_ledger_with_nothing_judged_and_no_cutoff_starts_now(self):
+        # It holds synced reviews, but none was logged through revpoll and it names no start:
+        # there is nothing of the earlier install's to keep.
         self.older()
         self.assertEqual(self.ledger(now=AFTER).get_meta(SCORING_STARTED), AFTER)
 
@@ -123,9 +126,29 @@ class StartTests(BaselineCase):
         self.assertEqual(self.ledger(now=AFTER).start_origin, EARLIER)
         self.assertEqual(self.ledger(now=AFTER).start_origin, KEPT)
 
-    def test_an_earlier_ledger_with_no_trace_of_use_is_new(self):
+    def test_an_earlier_ledger_with_nothing_judged_and_no_cutoff_is_new(self):
         self.older()
         self.assertEqual(self.ledger(now=AFTER).start_origin, NEW)
+
+    def test_a_start_recorded_on_a_retry_is_still_reported_as_this_sessions(self):
+        class FailsFirstCommit(sqlite3.Connection):
+            failed = False
+
+            def commit(self):
+                if not FailsFirstCommit.failed:
+                    FailsFirstCommit.failed = True
+                    raise sqlite3.OperationalError("database is locked")
+                super().commit()
+
+        class FlakyLedger(Ledger):
+            def _connect(self):
+                return sqlite3.connect(self.path, timeout=1, check_same_thread=False, factory=FailsFirstCommit)
+
+        led = FlakyLedger(self.path, now=lambda: AFTER)
+        self.addCleanup(led.close)
+        self.assertTrue(FailsFirstCommit.failed)
+        self.assertEqual(led.start_origin, NEW)
+        self.assertEqual(led.get_meta(SCORING_STARTED), AFTER)
 
     def test_unreadable_reviews_from_before_the_start_are_not_reported(self):
         led = self.ledger(now="2026-11-24T19:58:00Z")
@@ -267,7 +290,11 @@ class InstallStartsTheClockTests(BaselineCase):
         led.close()
         out = self.install()
         self.assertIn("already set up", out)
-        self.assertIn("still starts from 2026-11-24T19:58:00Z", out)
+        self.assertIn("scoring starts from 2026-11-24T19:58:00Z", out)
+        self.assertNotIn("still", out)  # that version recorded no start: this one was worked out
+        self.assertIn("earlier version", out)
+        self.assertIn("revpoll baseline", out)
+        self.assertIn("still starts from 2026-11-24T19:58:00Z", self.install())  # from then on it is kept
 
     def test_a_ledger_path_under_an_unknown_user_is_an_ordinary_error(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
@@ -281,6 +308,20 @@ class InstallStartsTheClockTests(BaselineCase):
             code = main(["baseline"], stdin=io.StringIO(""), stdout=out, stderr=err, settings=Settings())
             self.assertEqual(code, 3)
             self.assertIn("no-such-user-zz", err.getvalue())
+
+    def test_install_hook_does_not_say_an_existing_ledger_will_start_over(self):
+        self.path.write_bytes(b"not a database, but it is there" * 40)
+        settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.path)}):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["install-hook", "--settings", str(settings)], stdin=io.StringIO(""), stdout=out,
+                        stderr=err, settings=Settings())
+        self.assertEqual(code, 0)
+        self.assertTrue(settings.exists())
+        self.assertIn("could not open the ledger", err.getvalue())
+        self.assertIn("start is unchanged", err.getvalue())
+        self.assertNotIn("first created", err.getvalue())
+        self.assertNotIn("starts from", out.getvalue())
 
     def test_install_hook_says_so_when_the_ledger_cannot_be_created(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
