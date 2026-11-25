@@ -11,7 +11,9 @@ from revpoll.cli import main
 from revpoll.hook import hook_command, install_hook, uninstall_hook
 from revpoll.settings import Settings
 
-ENTRY = {"matcher": "Bash", "hooks": [{"type": "command", "command": "/x/bin/revpoll hook"}]}
+LABEL = "revpoll: checking roborev review verdicts"
+ENTRY = {"matcher": "Bash",
+         "hooks": [{"type": "command", "command": "/x/bin/revpoll hook", "statusMessage": LABEL}]}
 
 
 def write(path, data):
@@ -44,7 +46,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(data["hooks"]["Stop"], [{"hooks": []}])
         self.assertEqual(
             data["hooks"]["PreToolUse"],
-            [other, dict(ENTRY, hooks=[{"type": "command", "command": "/y/bin/revpoll hook"}])],
+            [other, dict(ENTRY, hooks=[{"type": "command", "command": "/y/bin/revpoll hook",
+                                        "statusMessage": LABEL}])],
         )
 
     def test_install_creates_missing_file_and_backs_up_existing(self):
@@ -123,7 +126,8 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(
             read(target),
             {"hooks": {"PreToolUse": [{"matcher": "^Bash$", "hooks": [
-                {"type": "command", "command": "/x/bin/revpoll hook --agent codex", "timeout": 30}]}]}},
+                {"type": "command", "command": "/x/bin/revpoll hook --agent codex", "timeout": 30,
+                 "statusMessage": LABEL}]}]}},
         )
         self.assertIn("/hooks", message)  # Codex asks the user to trust a new hook
         install_hook(target, "/y/bin/revpoll hook --agent codex", agent="codex")
@@ -164,6 +168,19 @@ class InstallTests(unittest.TestCase):
         install_hook(target, "/x/bin/revpoll hook --agent copilot", agent="copilot")
         uninstall_hook(target, agent="copilot")
         self.assertEqual(read(target), {"version": 1, "hooks": {"preToolUse": [other], "sessionEnd": [other]}})
+
+    def test_reinstalling_adds_the_label_to_an_entry_installed_before_labels_existed(self):
+        old = {"matcher": "Bash", "hooks": [{"type": "command", "command": "/x/bin/revpoll hook"}]}
+        write(self.p, {"hooks": {"PreToolUse": [old]}})
+        install_hook(self.p, "/x/bin/revpoll hook")
+        self.assertEqual(read(self.p)["hooks"]["PreToolUse"], [ENTRY])
+
+    def test_copilot_entry_has_no_label_field(self):
+        # Copilot CLI documents no naming field; its hook is identified by the file, revpoll.json.
+        target = pathlib.Path(self._tmp.name) / "hooks" / "revpoll.json"
+        install_hook(target, "/x/bin/revpoll hook --agent copilot", agent="copilot")
+        self.assertNotIn("statusMessage", read(target)["hooks"]["preToolUse"][0])
+        self.assertEqual(target.name, "revpoll.json")
 
     def test_hook_command_carries_the_agent(self):
         self.assertTrue(hook_command("codex").endswith("revpoll hook --agent codex"))

@@ -335,6 +335,10 @@ def run_hook(stdin, stdout, stderr, check_job: Callable[[int], CheckResult], enf
 # installing the hook into each harness's own config
 
 BACKUP_SUFFIX = ".revpoll-backup"
+# No harness lets a hook carry a name. Claude Code and Codex accept a message shown while the
+# hook runs, which is the one place to say whose hook this is; Copilot CLI has no such field,
+# and its hook is identified by its file, revpoll.json.
+HOOK_LABEL = "revpoll: checking roborev review verdicts"
 
 
 @dataclass(frozen=True)
@@ -345,16 +349,20 @@ class _Profile:
     nested: bool  # True: an entry holds a "hooks" list; False: the entry is the hook itself
     command_key: str
     matcher: str
-    extra: tuple[tuple[str, int], ...] = ()
+    extra: tuple[tuple[str, int | str], ...] = ()
     base: tuple[tuple[str, int], ...] = ()  # top-level keys a new file starts with
     note: str = ""
     delete_when_empty: bool = False  # the file is revpoll's own
 
 
 _PROFILES = {
-    "claude-code": _Profile(event="PreToolUse", nested=True, command_key="command", matcher="Bash"),
+    "claude-code": _Profile(
+        event="PreToolUse", nested=True, command_key="command", matcher="Bash",
+        extra=(("statusMessage", HOOK_LABEL),),
+    ),
     "codex": _Profile(
-        event="PreToolUse", nested=True, command_key="command", matcher="^Bash$", extra=(("timeout", 30),),
+        event="PreToolUse", nested=True, command_key="command", matcher="^Bash$",
+        extra=(("timeout", 30), ("statusMessage", HOOK_LABEL)),
         note="Codex asks you to review and trust a new hook: run /hooks in Codex.",
     ),
     "copilot": _Profile(
@@ -462,6 +470,7 @@ def install_hook(settings_path: pathlib.Path, command: str, agent: str = "claude
     for entry in entries:
         for hook in _own_hooks(entry, profile):
             hook[profile.command_key] = command
+            hook.update(dict(profile.extra))  # entries installed by an older revpoll gain the label
             updated = True
     if not updated:
         hook = {"type": "command", profile.command_key: command, **dict(profile.extra)}

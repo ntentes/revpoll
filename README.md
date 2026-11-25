@@ -27,6 +27,12 @@ NAME]` removes it. Install it for each agent you triage with.
 | `codex` | `~/.codex/hooks.json`; then run `/hooks` in Codex to trust it |
 | `copilot` | `~/.copilot/hooks/revpoll.json` (a file of its own) |
 
+No harness lets a hook carry a name. In Claude Code and Codex the entry has a
+`statusMessage`, "revpoll: checking roborev review verdicts", shown while the
+hook runs, and the command you are asked to review contains `revpoll hook`.
+Copilot CLI has no such field; its hook is the file `revpoll.json`. Re-run
+`install-hook` to add the label to an entry installed by an older version.
+
 The commands themselves work from any agent that can run a shell. Only the
 hook is specific to a harness; without one, use `revpoll pending` to catch up.
 
