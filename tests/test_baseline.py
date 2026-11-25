@@ -138,6 +138,13 @@ class BaselineCommandTests(BaselineCase):
         self.assertIn(f"Nothing pending among reviews completed since {AFTER}", out)
         self.assertNotIn("every closed review", out)
 
+    def test_nothing_pending_names_the_project_it_was_limited_to(self):
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        for review in ALL:
+            led.upsert_review(review)  # all unjudged, all in project panel-sample
+        out = self.run_cli(led, ["pending", "--repo", "elsewhere"])[1]
+        self.assertIn("Nothing pending among reviews of elsewhere completed since", out)
+
     def test_an_unreadable_review_that_is_scored_is_still_reported(self):
         led = self.ledger()
         led.upsert_review(R205)  # older than the baseline, but backfilled: it has a verdict
@@ -170,6 +177,19 @@ class InstallStartsTheClockTests(BaselineCase):
         self.addCleanup(led.close)
         self.assertIsNotNone(led.get_meta(SCORING_STARTED))
         self.assertIn("Scoring starts", out.getvalue())
+
+    def test_a_ledger_path_under_an_unknown_user_is_an_ordinary_error(self):
+        settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": "~no-such-user-zz/ledger.db"}):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["install-hook", "--settings", str(settings)], stdin=io.StringIO(""), stdout=out,
+                        stderr=err, settings=Settings())
+            self.assertEqual(code, 0)
+            self.assertIn("could not create the ledger", err.getvalue())
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["baseline"], stdin=io.StringIO(""), stdout=out, stderr=err, settings=Settings())
+            self.assertEqual(code, 3)
+            self.assertIn("no-such-user-zz", err.getvalue())
 
     def test_install_hook_says_so_when_the_ledger_cannot_be_created(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"

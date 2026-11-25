@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 INIT_WAIT_SECONDS = 30
+CONVERT_WAIT_SECONDS = 5
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # When revpoll started on this machine. Reviews completed before it were triaged, if at all,
 # without revpoll, so nothing recorded their verdicts and they must not count as unjudged.
@@ -76,35 +77,40 @@ class Verdict:
 
 
 def default_ledger_path() -> pathlib.Path:
-    override = os.environ.get("REVPOLL_DB")
-    if override:
-        return pathlib.Path(override).expanduser()
-    return pathlib.Path.home() / ".revpoll" / "ledger.db"
+    try:
+        override = os.environ.get("REVPOLL_DB")
+        if override:
+            return pathlib.Path(override).expanduser()
+        return pathlib.Path.home() / ".revpoll" / "ledger.db"
+    except RuntimeError as exc:  # "~someone" for a user that does not exist, or no home at all
+        raise OSError(f"the ledger path cannot be resolved ({override or '~'}): {exc}") from exc
 
 
 class Ledger:
-    def __init__(self, path: pathlib.Path, now: Callable[[], str] = utc_now):
+    def __init__(self, path: pathlib.Path, now: Callable[[], str] = utc_now, busy_timeout: float = 30,
+                 init_wait: float = INIT_WAIT_SECONDS, convert_wait: float = CONVERT_WAIT_SECONDS):
+        """`busy_timeout` is how long a read or write waits for another session's lock;
+        `init_wait` and `convert_wait` bound the two start-up steps the busy timeout does not cover.
+        A hook passes small values: it has to answer inside its harness's time limit."""
         self.path = pathlib.Path(path)
         self._now = now
+        self._busy_timeout = busy_timeout
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        # Other sessions may be writing: wait for them rather than fail.
-        self._db = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        self._db = self._connect()
         with self._lock:
-            self._initialise()
+            self._initialise(init_wait)
+            self._leave_wal(convert_wait)
 
-    def _initialise(self) -> None:
-        # The rollback journal, not WAL: the ledger may sit on a network home directory shared
-        # by several hosts, and WAL needs shared memory that hosts do not share. The rollback
-        # journal needs only file locks. A ledger made in WAL mode by an earlier version is
-        # converted here, which needs the file to itself for a moment.
-        #
-        # Changing the journal mode does not honour the busy timeout, so two sessions opening
-        # the ledger at the same moment collide. Wait and try again.
-        deadline = time.monotonic() + INIT_WAIT_SECONDS
+    def _connect(self) -> sqlite3.Connection:
+        # Other sessions may be writing: wait for them rather than fail.
+        return sqlite3.connect(self.path, timeout=self._busy_timeout, check_same_thread=False)
+
+    def _initialise(self, wait: float) -> None:
+        # Creating the tables can collide with another session doing the same. Wait and try again.
+        deadline = time.monotonic() + wait
         while True:
             try:
-                self._db.execute("PRAGMA journal_mode=DELETE")
                 self._db.executescript(SCHEMA)
                 self._start_scoring()
                 self._db.commit()
@@ -115,6 +121,33 @@ class Ledger:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
+
+    def _leave_wal(self, wait: float) -> None:
+        """Move a ledger made in WAL mode by an earlier version to the rollback journal.
+
+        The ledger may sit on a network home directory shared by several hosts. WAL needs shared
+        memory, which hosts do not share; the rollback journal needs only file locks.
+
+        Changing mode needs the file to itself. If another session has it open, this one keeps
+        working in WAL and the next open tries again: being available matters more than
+        converting right now. The connection is reopened between attempts because a failed
+        attempt can leave it holding a lock that would stop the other session converting too.
+        """
+        if self._db.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            return
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                if self._db.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower() != "wal":
+                    return
+            except sqlite3.OperationalError as exc:
+                if "locked" not in str(exc) and "busy" not in str(exc):
+                    raise
+            self._db.close()
+            self._db = self._connect()
+            if time.monotonic() >= deadline:
+                return
+            time.sleep(0.05)
 
     def _start_scoring(self) -> None:
         """Record when scoring starts, once. A new ledger starts now.

@@ -4,6 +4,7 @@ import pathlib
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 
 from revpoll.ledger import Ledger
@@ -130,6 +131,47 @@ class JournalModeTests(unittest.TestCase):
         self.addCleanup(led.close)
         self.assertEqual(self.mode(), "delete")
         self.assertEqual(led.latest_verdicts("u-1")[("u-1", 1)].verdict, "invalid")
+
+
+class BusyLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.path = pathlib.Path(self._tmp.name) / "ledger.db"
+
+    def make_wal(self):
+        old = sqlite3.connect(self.path)
+        old.execute("PRAGMA journal_mode=WAL")
+        old.execute("CREATE TABLE marker (x)")
+        old.commit()
+        old.close()
+
+    def test_a_wal_ledger_in_use_still_opens_and_is_converted_later(self):
+        self.make_wal()
+        reader = sqlite3.connect(self.path)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM marker").fetchall()  # holds the ledger open for reading
+        started = time.monotonic()
+        led = Ledger(self.path, now=early, convert_wait=0.3)  # must not fail, and must not wait long
+        self.assertLess(time.monotonic() - started, 5)
+        led.set_meta("k", "v")
+        self.assertEqual(led.get_meta("k"), "v")
+        led.close()
+        reader.close()
+        Ledger(self.path, now=early).close()  # nobody else has it now: converted
+        check = sqlite3.connect(self.path)
+        self.addCleanup(check.close)
+        self.assertEqual(check.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+
+    def test_busy_timeout_bounds_how_long_a_locked_ledger_is_waited_for(self):
+        Ledger(self.path, now=early).close()
+        holder = sqlite3.connect(self.path)
+        self.addCleanup(holder.close)
+        holder.execute("BEGIN EXCLUSIVE")
+        started = time.monotonic()
+        with self.assertRaises(sqlite3.OperationalError):
+            Ledger(self.path, now=early, busy_timeout=0.3, init_wait=0.3).get_meta("k")
+        self.assertLess(time.monotonic() - started, 5)
 
 
 class FirstOpenTests(unittest.TestCase):

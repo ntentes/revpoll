@@ -150,6 +150,16 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([x.model for x in r.reviewers], ["gpt-5.6-sol", "claude-code-default"])
         self.assertEqual(r.findings[6].raised_by, (1,))  # attribution is unaffected
 
+    def test_a_harness_that_is_not_text_is_a_format_error(self):
+        single = clone(rows("export_single.json")[0])
+        single.update(agent=["copilot"], model=None)
+        with self.assertRaisesRegex(FormatError, "agent"):
+            review_from_export(single)
+        panel = clone(by_uuid("270fc39a"))
+        panel["subagents"][0]["agent"] = 7
+        with self.assertRaisesRegex(FormatError, "agent"):
+            review_from_export(panel)
+
     def test_completed_at_that_is_not_text_is_a_format_error(self):
         row = clone(by_uuid("270fc39a"))
         row["completed_at"] = 1764014415

@@ -5,8 +5,9 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 
-from revpoll.roborev import Roborev, RoborevError
+from revpoll.roborev import Roborev, RoborevError, default_daemon_log
 from revpoll.roborev import _run as default_runner
 
 FIX = pathlib.Path(__file__).parent / "fixtures"
@@ -130,6 +131,46 @@ class RoborevTests(unittest.TestCase):
         with self.assertRaisesRegex(RoborevError, "did not answer within 7s"):
             Roborev(run=None, timeout=7, execute=slow).job_info(1)
         self.assertEqual(seen, [7])
+
+    def test_a_timeout_is_not_mistaken_for_a_rejected_cursor(self):
+        calls = []
+
+        def slow(argv, timeout):
+            calls.append(argv)
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        with self.assertRaisesRegex(RoborevError, "did not answer"):
+            Roborev(timeout=1, execute=slow).export(cursor="saved")
+        self.assertEqual(len(calls), 1)  # no second, cursor-less call that would refetch all history
+
+    def test_calls_share_one_time_budget(self):
+        clock = [0.0]
+        seen = []
+
+        def fake(argv, timeout):
+            seen.append(timeout)
+            clock[0] += 7  # each call takes seven seconds
+            return 0, json.dumps({"uuid": "u", "job": {}}), ""
+
+        client = Roborev(timeout=8, budget=10, execute=fake, clock=lambda: clock[0])
+        client.job_info(1)
+        client.job_info(2)
+        self.assertEqual(seen, [8, 3])  # the second call gets only what is left
+        with self.assertRaisesRegex(RoborevError, "out of time"):
+            client.job_info(3)
+        self.assertEqual(len(seen), 2)
+
+    def test_daemon_log_is_looked_for_where_roborev_looks(self):
+        home = pathlib.Path.home()
+        with mock.patch.dict(os.environ, {"ROBOREV_DATA_DIR": "state"}):
+            self.assertEqual(default_daemon_log(), home / "state" / "daemon.log")  # relative to home, as run
+        with mock.patch.dict(os.environ, {"ROBOREV_DATA_DIR": "/var/roborev"}):
+            self.assertEqual(default_daemon_log(), pathlib.Path("/var/roborev/daemon.log"))
+        with mock.patch.dict(os.environ, {"ROBOREV_DATA_DIR": "~no-such-user-zz/profile"}):
+            self.assertEqual(default_daemon_log(), home / "~no-such-user-zz/profile" / "daemon.log")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ROBOREV_DATA_DIR", None)
+            self.assertEqual(default_daemon_log(), home / ".roborev" / "daemon.log")
 
     def test_unreachable_daemon_that_is_alive_elsewhere_is_named(self):
         def slow(argv, timeout):

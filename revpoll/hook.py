@@ -286,7 +286,11 @@ def decide(payload, check_job: Callable[[int], CheckResult], enforce: bool = Tru
                 # Job ids are per daemon: checking ours would judge an unrelated review.
                 warnings.append(f"revpoll: review {close.job_id} not checked ({OTHER_DAEMON})")
                 continue
-            result = check_job(close.job_id)
+            try:
+                result = check_job(close.job_id)
+            except Exception as exc:  # noqa: BLE001 - this close fails open; any other block still stands
+                warnings.append(f"revpoll: review {close.job_id} not checked ({_one_line(exc)})")
+                continue
             if result.status == "missing":
                 blocks.append(_block_text(close.job_id, result))
             elif result.status == "skip" and result.note != PANEL_MEMBER:

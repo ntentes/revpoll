@@ -114,7 +114,7 @@ def _model_name(entry: dict, where: str) -> str:
     own, and can be mapped to the real model with an alias."""
     model = entry.get("model")
     if model is None or model == "":
-        return f"{_need(entry, 'agent', where)}-default"
+        return f"{_text(entry, 'agent', where)}-default"
     if not isinstance(model, str):
         raise FormatError(f"{where}: field 'model' is not text")
     return model
@@ -123,7 +123,7 @@ def _model_name(entry: dict, where: str) -> str:
 def _reviewer_from_member(member: dict, where: str) -> Reviewer:
     return Reviewer(
         name=member.get("name") or "",
-        harness=_need(member, "agent", where),
+        harness=_text(member, "agent", where),
         model=_model_name(member, where),
         review_type=_review_type(member, where),
         verdict=member.get("verdict") or "",
@@ -188,7 +188,7 @@ def review_from_export(row: dict) -> Review | None:
         reviewers = (
             Reviewer(
                 name="",
-                harness=_need(row, "agent", where),
+                harness=_text(row, "agent", where),
                 model=_model_name(row, where),
                 review_type=_review_type(row, where),
                 verdict=row.get("verdict") or "",

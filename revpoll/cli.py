@@ -12,10 +12,11 @@ from datetime import datetime
 from . import hook, ops, report
 from .ledger import Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
-from .roborev import HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
+from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
+HOOK_LEDGER_WAIT_SECONDS = 5
 
 RECORD_HELP = f"""\
 Record a verdict for each finding of a review. Reads a JSON array on stdin:
@@ -89,7 +90,7 @@ def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
 
     if not found:
         # Say what was looked at: reviews from before the baseline are left out, not judged.
-        scope = f"reviews completed since {ops.baseline(ledger)}"
+        scope = f"reviews {'of ' + args.repo + ' ' if args.repo else ''}completed since {ops.baseline(ledger)}"
         if skipped:
             print(f"Nothing pending among {scope} that revpoll could read.", file=out)
         else:
@@ -202,12 +203,16 @@ def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
     """The PreToolUse hook. The ledger is opened only when a close command is being checked,
     and any failure to open it is the hook's to report: it must let the close through."""
 
+    # A hook must answer well inside its harness's own limit (about 30 seconds), however many
+    # roborev calls and ledger waits a check needs. So: one time budget for all roborev calls in
+    # this invocation, and short waits on a ledger that another session has locked.
+    client = roborev or Roborev(timeout=HOOK_TIMEOUT_SECONDS, budget=HOOK_BUDGET_SECONDS)
+
     def check_job(job_id: int) -> ops.CheckResult:
-        opened = ledger or Ledger(default_ledger_path())
+        opened = ledger or Ledger(default_ledger_path(), busy_timeout=HOOK_LEDGER_WAIT_SECONDS,
+                                  init_wait=HOOK_LEDGER_WAIT_SECONDS, convert_wait=1)
         try:
-            # A hook must answer well inside the harness's own time limit, so roborev gets less
-            # time here than in an interactive command.
-            return ops.check(job_id, opened, roborev or Roborev(timeout=HOOK_TIMEOUT_SECONDS))
+            return ops.check(job_id, opened, client)
         finally:
             if ledger is None:
                 opened.close()

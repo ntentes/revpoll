@@ -139,6 +139,18 @@ class DecideTests(unittest.TestCase):
         self.assertNotIn("review 206", d.message)
         self.assertIn("finding 3 changed since it was recorded", d.message)
 
+    def test_a_failed_lookup_does_not_cancel_a_block_already_found(self):
+        def check(job):
+            if job == 202:
+                return CheckResult("missing", (1, 2), 6, "")
+            raise RuntimeError("roborev did not answer within 8s")
+
+        for command in ("roborev close 202; roborev close 205", "roborev close 205; roborev close 202"):
+            d = decide(bash(command), check)
+            self.assertTrue(d.block, command)
+            self.assertIn("review 202 cannot be closed yet", d.message)
+            self.assertNotIn("review 205 cannot be closed", d.message)
+
     def test_complete_and_panel_member_are_allowed_quietly(self):
         for result in (CheckResult("complete", (), 7, ""), CheckResult("skip", (), 0, "panel member")):
             self.assertEqual(decide(bash("roborev close 205"), lambda j: result), Decision(False, ""))
@@ -286,7 +298,7 @@ class HookCliTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"REVPOLL_DB": str(blocker / "ledger.db")}):
             code, out, err = self.run_hook_cli(bash("roborev close 205"))
         self.assertEqual((code, err), (0, ""))
-        self.assertIn("revpoll: check skipped", json.loads(out)["systemMessage"])
+        self.assertIn("revpoll: review 205 not checked", json.loads(out)["systemMessage"])
 
     def test_hook_command_never_exits_non_zero_by_accident(self):
         # Copilot CLI denies a tool call when its hook fails, and exit code 2 blocks everywhere.

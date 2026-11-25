@@ -194,24 +194,28 @@ Redirect `--json` output to keep a copy.
   regroups past results. `revpoll models` shows the spellings in the ledger.
 
 The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`). It uses
-SQLite's rollback journal, which is safe on a home directory shared between
-machines; a ledger created in WAL mode by an earlier version is converted the
-next time it is opened.
+SQLite's rollback journal, which relies only on file locks. That makes it
+usable on a home directory shared between machines, provided the filesystem
+gives real cross-host file locking (Lustre mounted with `flock` does; a mount
+with client-local locks does not). A ledger created in WAL mode by an earlier
+version is converted the next time it is opened with nobody else using it.
 
 ## When roborev does not answer
 
 revpoll reads reviews through the `roborev` command, which talks to roborev's
-daemon. Each call is given 20 seconds, or 8 inside a hook, so that a hook
-answers well within its harness's own limit. If roborev does not answer:
+daemon. Each call is given 20 seconds. Inside a hook a call gets 8, all of a
+hook's calls together get 15, and a ledger locked by another session is waited
+for 5, so that a hook answers well within its harness's own limit. If roborev
+does not answer:
 
 - `report`, `models` and `pending` say so and show what the ledger already
   holds; `findings`, `record` and `check` stop with the reason.
 - The hook lets the close through with a one-line warning.
 - If roborev's daemon wrote its log in the last two minutes, the message says
-  the daemon is alive but out of reach. That is the case on a home directory
-  shared between machines, such as one Workbench session per pod: only the
-  session that started the daemon can reach it. Stop it there, or run revpoll
-  there.
+  the daemon is probably running where this session cannot reach it. That is
+  what happens on a home directory shared between machines, such as one
+  Workbench session per pod: only the session that started the daemon can
+  reach it. Stop it there, or run revpoll there.
 
 A review that recorded no model, as older roborev versions did when the
 harness's default model was used, is counted under `<harness>-default`, for
