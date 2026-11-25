@@ -166,11 +166,11 @@ revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
   still be judged on purpose: `revpoll record <job>` works for any review.
 - The hook does not look at the baseline: closing any review with unrecorded
   findings is still blocked, and recording them makes that review count.
-- Nothing completed up to the last pre-v0.75 failing review is counted,
-  whatever the baseline. (Old passing reviews look like new ones; only the
-  old failing ones can be told apart.) A baseline set earlier than that
-  review is stored, and `revpoll baseline` says that the later cutoff is the
-  one in force.
+- No review completed up to the last pre-v0.75 failing review is counted,
+  whatever the baseline, unless verdicts are recorded for it. (Old passing
+  reviews look like new ones; only the old failing ones can be told apart.)
+  A baseline set earlier than that review is stored, and `revpoll baseline`
+  says that the later cutoff is the one in force.
 - Once set, the baseline is kept until you move it: updating or reinstalling
   revpoll does not change it. The one thing that can still push the start of
   scoring later is the rule above, if roborev later reports a pre-v0.75

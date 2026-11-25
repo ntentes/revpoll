@@ -184,12 +184,14 @@ def _cmd_baseline(args, ledger, roborev, stdin, out, err) -> int:
             return INCOMPLETE
     count = len(ops.scored_reviews(ledger))
     scored = "1 review in the ledger is scored" if count == 1 else f"{count} reviews in the ledger are scored"
-    effective, stored = ops.baseline(ledger), ledger.get_meta(SCORING_STARTED) or ""
-    print(f"Scoring reviews completed since {effective}.", file=out)
-    if stored < effective:
+    # Both are read here and the date in force derived from them, so that what is said about the
+    # cutoff is true of the cutoff, whatever another session changes meanwhile.
+    stored, cutoff = ledger.get_meta(SCORING_STARTED) or "", ledger.get_meta(ops.SCORED_SINCE) or ""
+    print(f"Scoring reviews completed since {max(stored, cutoff)}.", file=out)
+    if stored < cutoff:
         # Otherwise a baseline set earlier than the cutoff looks as if it was ignored.
-        print(f"The baseline is set to {stored}, but nothing completed up to the ledger's cutoff for "
-              f"pre-v0.75 reviews ({effective}) is scored.", file=out)
+        print(f"The baseline is set to {stored}, but the ledger's cutoff for pre-v0.75 reviews ({cutoff}) "
+              "is later and is the one in force.", file=out)
     print(f"{scored}; older ones count only if verdicts were recorded for them.", file=out)
     return OK
 

@@ -198,6 +198,8 @@ class BaselineCommandTests(BaselineCase):
         self.assertIn("Scoring reviews completed since 2026-11-25T09:00:00Z", out)
         self.assertIn("The baseline is set to 2026-11-23T00:00:00Z", out)
         self.assertIn("pre-v0.75", out)
+        self.assertIn("is later and is the one in force", out)
+        self.assertNotIn("nothing", out)  # a review with recorded verdicts counts whenever it completed
         self.assertIn("The baseline is set to", self.run_cli(led, ["baseline"])[1])  # also when only shown
 
     def test_says_nothing_about_a_cutoff_that_is_not_in_the_way(self):
