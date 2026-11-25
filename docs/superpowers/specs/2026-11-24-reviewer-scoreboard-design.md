@@ -309,8 +309,10 @@ In line-ups of two or more, also per model:
 - **missed valid findings**: valid findings in the line-up that this model did
   not raise, with their impact counts.
 
-In every line-up, each row also shows **passed**: the reviews in which the
-model raised nothing at all, out of the line-up's reviews. A model that raised
+In every line-up, each row also shows **passed**: the reviews that the model's
+own review passed with no findings, out of the line-up's reviews. It is read
+from the member's own verdict and document, before the merge, whereas
+"raised" is read from the merged review. A model that raised
 no findings is then visibly a reviewer that passed, not a missing row.
 
 **Severity calibration**, per model: a comparison of the label the reviewer

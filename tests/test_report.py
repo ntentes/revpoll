@@ -115,6 +115,25 @@ class BuildTests(unittest.TestCase):
         self.assertIsNone(solo.missed_valid)
         self.assertIsNone(solo.missed_valid_by_impact)
 
+    def test_passed_needs_a_pass_verdict_not_just_an_empty_document(self):
+        # A member whose own document is missing has no findings to count, but it did not pass.
+        undocumented = dataclasses.replace(
+            R205, reviewers=(dataclasses.replace(R205.reviewers[0], finding_count=0), R205.reviewers[1])
+        )
+        row = row_for(build([undocumented], {})[0], SOL)
+        self.assertEqual((row.raised, row.passed), (6, 0))
+
+    def test_a_shared_finding_is_missed_by_the_reviewer_who_did_not_raise_it(self):
+        third = dataclasses.replace(R205.reviewers[1], name="third", model="model-c", finding_count=0, verdict="pass")
+        trio = dataclasses.replace(R205, reviewers=R205.reviewers + (third,))
+        table = build([trio], same_verdicts_for(trio))[0]
+        c, sonnet, sol = (row_for(table, name) for name in ("model-c", SONNET, SOL))
+        # five valid findings shared by the first two, one valid finding unique to claude-sonnet
+        self.assertEqual((c.missed_valid, c.passed), (6, 1))
+        self.assertEqual(c.missed_valid_by_impact, {"critical": 1, "high": 1, "medium": 2, "low": 2})
+        self.assertEqual((sol.missed_valid, sonnet.missed_valid), (1, 0))
+        self.assertEqual(sol.shared_valid_by_count, {2: 5})
+
     def test_missed_valid_ignores_unjudged_and_unattributed_findings(self):
         self.assertEqual([r.missed_valid for r in build([R205], {})[0].rows], [0, 0])  # nothing judged
         unattributed = dataclasses.replace(

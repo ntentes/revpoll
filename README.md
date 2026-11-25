@@ -98,13 +98,13 @@ line-up of the members that completed.
 
 | Column or line | Meaning |
 |---|---|
-| Raised | Findings the model raised |
+| Raised | Findings in the review that are attributed to the model (for a panel, after roborev's merge) |
 | Judged | Of those, findings with a final verdict |
 | Valid | (fix + decline) / judged |
 | Fix rate | fix / judged |
 | Unique valid | Valid findings only this model raised |
 | Missed valid | Valid findings in the line-up that this model did not raise |
-| Passed | Reviews in which this model raised nothing, as "2 of 4" |
+| Passed | Reviews that the model's own review passed with no findings, as "2 of 4" (for a panel, before the merge) |
 | Invalid/review | Noise: invalid findings per review |
 | valid by impact | Valid findings at each impact level |
 | severity calibration | The reviewer's own label against the recorded impact: over-rated, matched, under-rated |

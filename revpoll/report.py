@@ -40,7 +40,7 @@ class Row:
     unique_valid_by_impact: dict[str, int] | None
     unique_valid_high_plus: int | None
     shared_valid_by_count: dict[int, int] | None
-    passed: int  # reviews in which this reviewer raised nothing at all
+    passed: int  # reviews this reviewer's own review passed with no findings
     missed_valid: int | None  # valid findings in the line-up that this reviewer did not raise
     missed_valid_by_impact: dict[str, int] | None
     over_rated: int
@@ -244,7 +244,9 @@ def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict], by_ha
                 tally.harness_reviews[reviewer.harness] += 1
                 tally.reported_names[reviewer.model] += 1
                 tally.member_findings += reviewer.finding_count
-                if reviewer.finding_count == 0:
+                # Passed means the reviewer's own review said so. An empty finding count alone
+                # is not enough: a member whose own document is missing also counts as zero.
+                if reviewer.verdict == "pass" and reviewer.finding_count == 0:
                     tally.passed += 1
                 if reviewer.duration_ms is not None:
                     tally.durations.append(reviewer.duration_ms)
