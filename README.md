@@ -81,8 +81,10 @@ found:
   after that UTC date.)
 - or discard everything: with no session using revpoll, delete the ledger,
   `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`), together with any
-  `ledger.db-journal`, `ledger.db-wal` or `ledger.db-shm` beside it. To keep
-  a copy, move all of those files together, never the main file alone. Then
+  file beside it that has the same name plus `-journal`, `-wal` or `-shm`
+  (`ledger.db-journal`, or `scores.sqlite-wal` for a ledger called
+  `scores.sqlite`). To keep a copy, move all of those files together without
+  renaming them, never the main file alone. Then
   run `revpoll baseline` straight away: it creates the new ledger, and the
   clock starts when it does, not when the old one was removed. Leave
   `~/.revpoll/settings.json` in place; it holds your settings.
@@ -166,7 +168,9 @@ revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
   findings is still blocked, and recording them makes that review count.
 - Nothing completed up to the last pre-v0.75 failing review is counted,
   whatever the baseline. (Old passing reviews look like new ones; only the
-  old failing ones can be told apart.)
+  old failing ones can be told apart.) A baseline set earlier than that
+  review is stored, and `revpoll baseline` says that the later cutoff is the
+  one in force.
 - Once set, the baseline is kept until you move it: updating or reinstalling
   revpoll does not change it. The one thing that can still push the start of
   scoring later is the rule above, if roborev later reports a pre-v0.75

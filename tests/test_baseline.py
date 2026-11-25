@@ -190,6 +190,23 @@ class BaselineCommandTests(BaselineCase):
         self.assertIn("YYYY-MM-DD", err)
         self.assertEqual(led.get_meta(SCORING_STARTED), before)
 
+    def test_says_so_when_an_older_cutoff_keeps_scoring_from_starting_where_it_was_set(self):
+        led = self.ledger()
+        led.set_meta(SCORED_SINCE, "2026-11-25T09:00:00Z")  # the newest pre-v0.75 review
+        out = self.run_cli(led, ["baseline", "2026-11-23"])[1]
+        self.assertEqual(led.get_meta(SCORING_STARTED), "2026-11-23T00:00:00Z")
+        self.assertIn("Scoring reviews completed since 2026-11-25T09:00:00Z", out)
+        self.assertIn("The baseline is set to 2026-11-23T00:00:00Z", out)
+        self.assertIn("pre-v0.75", out)
+        self.assertIn("The baseline is set to", self.run_cli(led, ["baseline"])[1])  # also when only shown
+
+    def test_says_nothing_about_a_cutoff_that_is_not_in_the_way(self):
+        led = self.ledger()
+        led.set_meta(SCORED_SINCE, "2026-11-20T00:00:00Z")
+        out = self.run_cli(led, ["baseline", "2026-11-23"])[1]
+        self.assertIn("Scoring reviews completed since 2026-11-23T00:00:00Z", out)
+        self.assertNotIn("pre-v0.75", out)
+
     def test_counts_read_naturally(self):
         led = self.ledger(now="2026-11-24T19:58:00Z")
         led.upsert_review(R205)
@@ -307,6 +324,8 @@ class InstallStartsTheClockTests(BaselineCase):
         self.assertIn("scoring starts from 2026-11-25T09:00:00Z", out)
         self.assertIn("the later of", out)
         self.assertNotIn("if nothing was judged", out)
+        self.assertNotIn("moves it", out)  # a baseline set earlier than the cutoff would not
+        self.assertIn("`revpoll baseline` explains", out)
 
     def test_a_ledger_path_under_an_unknown_user_is_an_ordinary_error(self):
         settings = pathlib.Path(self._tmp.name) / "claude" / "settings.json"

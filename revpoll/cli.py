@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 from . import hook, ops, report
-from .ledger import EARLIER, NEW, Ledger, default_ledger_path
+from .ledger import EARLIER, NEW, SCORING_STARTED, Ledger, default_ledger_path
 from .record import IMPACT_HELP, RecordError
 from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
@@ -184,7 +184,12 @@ def _cmd_baseline(args, ledger, roborev, stdin, out, err) -> int:
             return INCOMPLETE
     count = len(ops.scored_reviews(ledger))
     scored = "1 review in the ledger is scored" if count == 1 else f"{count} reviews in the ledger are scored"
-    print(f"Scoring reviews completed since {ops.baseline(ledger)}.", file=out)
+    effective, stored = ops.baseline(ledger), ledger.get_meta(SCORING_STARTED) or ""
+    print(f"Scoring reviews completed since {effective}.", file=out)
+    if stored < effective:
+        # Otherwise a baseline set earlier than the cutoff looks as if it was ignored.
+        print(f"The baseline is set to {stored}, but nothing completed up to the ledger's cutoff for "
+              f"pre-v0.75 reviews ({effective}) is scored.", file=out)
     print(f"{scored}; older ones count only if verdicts were recorded for them.", file=out)
     return OK
 
@@ -371,7 +376,8 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
                         print(f"revpoll was already set up here by an earlier version, which recorded no "
                               f"start: scoring starts from {start}, taken from its ledger (the later of "
                               "its first judged review and the cutoff it was using, whichever it has). "
-                              "`revpoll baseline <time>` moves it.", file=out)
+                              "`revpoll baseline` explains it and `revpoll baseline <time>` sets another.",
+                              file=out)
                     else:
                         # An update or a reinstall: the first install's start stands.
                         print(f"revpoll was already set up here: scoring still starts from {start}. "
