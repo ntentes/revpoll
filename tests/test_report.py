@@ -13,7 +13,7 @@ from revpoll.model import review_from_export
 from revpoll.report import build, canonical_model, list_models, render_json, render_text
 from revpoll.settings import Settings, load_settings, load_settings_from
 
-from tests.helpers import ALL, R202, R205, R208, R211, R214, SOLO, FakeRoborev, V, clone, panel_row
+from tests.helpers import ALL, R202, R205, R208, R211, R214, SOLO, FakeRoborev, V, clone, early, panel_row
 
 SOL, SONNET = "gpt-5.6-sol", "claude-sonnet-5-5"
 
@@ -319,7 +319,7 @@ class ReportCliTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.led = Ledger(pathlib.Path(self._tmp.name) / "ledger.db")
+        self.led = Ledger(pathlib.Path(self._tmp.name) / "ledger.db", now=early)
         self.addCleanup(self.led.close)
         for review in ALL:
             self.led.upsert_review(review)

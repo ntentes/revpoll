@@ -32,6 +32,13 @@ R214 = review_from_export(panel_row("55f31aa9"))  # first found one, second pass
 ALL = [R202, R205, R208, R211, R214]
 SOLO = review_from_export(rows("export_single.json")[0])  # one reviewer, no panel, nine findings
 
+EARLY = "2020-01-01T00:00:00Z"  # a ledger started then scores every fixture review
+
+
+def early():
+    return EARLY
+
+
 MEMBER_UUID = "33e7e849-ab0d-4dc4-947f-160915d0caa4"  # job 203, a member of 205
 
 

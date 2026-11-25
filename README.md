@@ -17,6 +17,11 @@ revpoll install-hook --agent codex    # Codex
 revpoll install-hook --agent copilot  # GitHub Copilot CLI
 ```
 
+`install-hook` also starts the clock: the scoreboard counts reviews completed
+from that moment on. Reviews roborev made before revpoll was installed were
+triaged, if at all, without it, so they are left out of the report and of
+`pending` rather than shown as unjudged. See [Baseline](#baseline).
+
 `install-hook` adds one pre-tool-use entry to that agent's hook config and
 keeps a one-time backup of any file it edits. `revpoll uninstall-hook [--agent
 NAME]` removes it. Install it for each agent you triage with.
@@ -62,6 +67,7 @@ revpoll record 205 <<'EOF'  # one verdict per finding
 EOF
 revpoll check 205           # exit 0 when every finding has a final verdict
 revpoll pending             # closed reviews whose findings were never recorded
+revpoll baseline            # when scoring starts on this machine
 revpoll report              # the scoreboard
 revpoll report --since 2026-11-01 --repo my-project --by-harness --json
 revpoll models              # reviewer models seen, and how aliases map them
@@ -96,6 +102,30 @@ severity.
 | `high` | A real bug on a common path that someone would have hit |
 | `medium` | A real bug on an edge case or unusual input |
 | `low` | No wrong behaviour today: a robustness, maintainability, test or style gap |
+
+## Baseline
+
+The baseline is the moment scoring starts on a machine. It is recorded when
+the ledger is created, which `install-hook` does.
+
+```sh
+revpoll baseline                        # show it
+revpoll baseline now                    # start counting from this moment
+revpoll baseline 2026-11-25             # or from a date (UTC)
+revpoll baseline 2026-11-25T00:25:22Z   # or from an exact UTC time
+```
+
+- A review completed before the baseline is not counted and not listed by
+  `pending`.
+- It is counted once verdicts are recorded for it, so an older review can
+  still be judged on purpose: `revpoll record <job>` works for any review.
+- The hook does not look at the baseline: closing any review with unrecorded
+  findings is still blocked, and recording them makes that review count.
+- Reviews from before roborev v0.75 are never counted, whatever the baseline.
+- A ledger created by an earlier version of revpoll has its baseline set to
+  its first judged review.
+
+Every report ends with the baseline in use.
 
 ## Reading the report
 

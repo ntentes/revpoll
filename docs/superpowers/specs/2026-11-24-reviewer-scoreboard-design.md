@@ -423,6 +423,24 @@ config, and for Copilot CLI the installed CLI's `copilot help hooks`. None has
 been triggered from inside its harness yet; the hook command was exercised by
 piping each payload shape into it.
 
+### Where scoring starts
+
+Reviews roborev made before revpoll was set up on a machine may have been
+triaged, but nothing recorded how. Counting them would show their findings as
+unjudged and fill `pending` with history. So each ledger records a
+**baseline** when it is created, and `install-hook` creates the ledger, making
+the baseline the install time.
+
+A review is scored when it completed at or after the baseline (and after the
+last pre-v0.75 review), or when at least one verdict has been recorded for it.
+The second clause keeps deliberate backfills and means the hook can stay
+unaware of the baseline: a review it makes the agent record becomes scored.
+
+`revpoll baseline [now|DATE|TIME]` shows or moves it. A ledger created before
+this rule gets its baseline from its first judged review, so nothing already
+scored drops out. Unreadable reviews from before the baseline are not reported
+as skipped. The report states the baseline in use.
+
 ### Catching up without a hook
 
 `revpoll pending` lists reviews that were closed while findings still lack a

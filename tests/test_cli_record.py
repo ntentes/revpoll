@@ -13,7 +13,7 @@ from revpoll.ledger import Ledger
 from revpoll.roborev import JobInfo, RoborevError
 from revpoll.settings import Settings
 
-from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, SOLO, FailingRoborev, FakeRoborev, rows
+from tests.helpers import ALL, MEMBER_UUID, R202, R205, R208, R214, SOLO, FailingRoborev, FakeRoborev, early, rows
 
 JOBS = {
     205: JobInfo(205, R205.uuid, "synthesis"),
@@ -45,7 +45,7 @@ class CliCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
-        self.led = Ledger(pathlib.Path(self._tmp.name) / "ledger.db")
+        self.led = Ledger(pathlib.Path(self._tmp.name) / "ledger.db", now=early)
         self.addCleanup(self.led.close)
         for review in ALL:
             self.led.upsert_review(review)

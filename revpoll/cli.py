@@ -139,7 +139,7 @@ def _refresh(ledger, roborev, err) -> list[str]:
         return ops.sync(ledger, roborev).skipped
     except RoborevError as exc:
         print(f"revpoll: could not refresh from roborev ({exc}); showing what the ledger holds", file=err)
-        return [f"review {uuid}: {reason}" for uuid, _, reason in ledger.unread()]
+        return ops.unread_notes(ledger)
 
 
 def _date(text: str) -> str:
@@ -163,7 +163,22 @@ def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
         aliases=args.settings.model_aliases,
     )
     render = report.render_json if args.json else report.render_text
-    out.write(render(tables, skipped))
+    out.write(render(tables, skipped, scored_from=ops.baseline(ledger)))
+    return OK
+
+
+def _cmd_baseline(args, ledger, roborev, stdin, out, err) -> int:
+    if args.when is not None:
+        try:
+            ops.set_baseline(ledger, args.when)
+        except ValueError as exc:
+            print(f"revpoll: {exc}", file=err)
+            return INCOMPLETE
+    count = len(ops.scored_reviews(ledger))
+    noun = "review" if count == 1 else "reviews"
+    print(f"Scoring reviews completed since {ops.baseline(ledger)}.", file=out)
+    print(f"{count} {noun} in the ledger are scored; older ones count only if verdicts were recorded "
+          "for them.", file=out)
     return OK
 
 
@@ -244,6 +259,16 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--json", action="store_true", help="print JSON instead of text")
     rep.set_defaults(run=_cmd_report)
 
+    base = sub.add_parser(
+        "baseline",
+        help="show or move the moment scoring starts",
+        description="Reviews completed before the baseline are left out of the scoreboard and of "
+                    "`pending`, unless verdicts were recorded for them. It is set when revpoll is first "
+                    "used on a machine. With no argument, shows it.",
+    )
+    base.add_argument("when", nargs="?", help='"now", a date (YYYY-MM-DD) or a UTC time (YYYY-MM-DDTHH:MM:SSZ)')
+    base.set_defaults(run=_cmd_baseline)
+
     models = sub.add_parser("models", help="list reviewer models seen and how aliases map them")
     models.set_defaults(run=_cmd_models)
 
@@ -303,6 +328,14 @@ def main(argv=None, *, stdin=None, stdout=None, stderr=None, ledger=None, robore
             target = args.agent_settings or hook.default_settings_path(args.agent)
             if args.command == "install-hook":
                 print(hook.install_hook(target, hook.hook_command(args.agent), args.agent), file=out)
+                # Installing is when revpoll starts here: create the ledger now, so that scoring
+                # starts from this moment and not from whenever the first review is closed.
+                with contextlib.suppress(sqlite3.Error, OSError):
+                    opened = ledger or Ledger(default_ledger_path())
+                    print(f"Scoring starts from {ops.baseline(opened)}: reviews completed before then "
+                          "are not counted unless you record verdicts for them.", file=out)
+                    if ledger is None:
+                        opened.close()
             else:
                 print(hook.uninstall_hook(target, args.agent), file=out)
         except (ValueError, OSError) as exc:

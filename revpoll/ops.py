@@ -8,20 +8,15 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Callable
 
-from .ledger import Ledger, Verdict
+from .ledger import SCORING_STARTED, TIME_FORMAT, Ledger, Verdict, utc_now
 from .model import Finding, FormatError, Review, is_legacy, review_from_export
 from .record import FINAL, parse_entries
 from .roborev import Roborev
 
-TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 SYNC_OVERLAP = timedelta(minutes=5)
-
-
-def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime(TIME_FORMAT)
 
 
 @dataclass(frozen=True)
@@ -63,10 +58,64 @@ def _note_legacy(ledger: Ledger, row: dict) -> None:
         ledger.set_meta(SCORED_SINCE, completed)
 
 
+def baseline(ledger: Ledger) -> str:
+    """The moment scoring starts: revpoll's start on this machine, or the last legacy review if later."""
+    return max(ledger.get_meta(SCORING_STARTED) or "", ledger.get_meta(SCORED_SINCE) or "")
+
+
 def scored_reviews(ledger: Ledger, since: str | None = None, until: str | None = None,
                    project: str | None = None) -> list[Review]:
-    """The reviews the scoreboard counts: those completed after the last legacy review."""
-    return ledger.reviews(since=since, until=until, project=project, after=ledger.get_meta(SCORED_SINCE))
+    """The reviews the scoreboard counts.
+
+    A review counts when it completed after revpoll started on this machine (and after the last
+    legacy review), or when someone recorded a verdict for it: an older review that was
+    deliberately judged through revpoll has been logged, which is all the start date protects.
+    """
+    started = ledger.get_meta(SCORING_STARTED) or ""
+    legacy = ledger.get_meta(SCORED_SINCE) or ""
+    judged = ledger.judged_review_ids()
+    return [
+        review
+        for review in ledger.reviews(since=since, until=until, project=project)
+        if (review.completed_at >= started and review.completed_at > legacy) or review.uuid in judged
+    ]
+
+
+def set_baseline(ledger: Ledger, when: str, now: Callable[[], str] = utc_now) -> str:
+    """Move the start of scoring. Accepts "now", YYYY-MM-DD, or YYYY-MM-DDTHH:MM:SSZ."""
+    text = when.strip()
+    if text.lower() == "now":
+        moment = now()
+    else:
+        for pattern in ("%Y-%m-%d", TIME_FORMAT):
+            try:
+                moment = datetime.strptime(text, pattern).strftime(TIME_FORMAT)
+                break
+            except ValueError:
+                continue
+        else:
+            raise ValueError('give "now", a date as YYYY-MM-DD, or a UTC time as YYYY-MM-DDTHH:MM:SSZ')
+    ledger.set_meta(SCORING_STARTED, moment)
+    return moment
+
+
+def unread_notes(ledger: Ledger) -> list[str]:
+    """One line per review roborev returned that revpoll could not read, from the baseline on.
+
+    Unreadable reviews from before scoring started would not be counted anyway, so they are
+    not worth a warning on every report.
+    """
+    start = baseline(ledger)
+    notes = []
+    for uuid, raw_row, reason in ledger.unread():
+        try:
+            completed = json.loads(raw_row).get("completed_at")
+        except (json.JSONDecodeError, AttributeError):
+            completed = None
+        if isinstance(completed, str) and completed < start:
+            continue
+        notes.append(f"review {uuid}: {reason}")
+    return notes
 
 
 def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> SyncResult:
@@ -97,8 +146,7 @@ def sync(ledger: Ledger, roborev: Roborev, now: Callable[[], str] = utc_now) -> 
         checkpoint["export_cursor"] = new.next_cursor
     ledger.set_meta_many(checkpoint)
 
-    skipped = [f"review {uuid}: {reason}" for uuid, _, reason in ledger.unread()]
-    return SyncResult(stored=stored, skipped=skipped)
+    return SyncResult(stored=stored, skipped=unread_notes(ledger))
 
 
 @dataclass(frozen=True)

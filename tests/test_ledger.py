@@ -10,7 +10,7 @@ from revpoll.ledger import Ledger
 from revpoll.ops import scored_reviews, sync
 from revpoll.roborev import ExportPage
 
-from tests.helpers import ALL, R205, SOLO, FakeRoborev, V, clone, rows
+from tests.helpers import ALL, R205, SOLO, FakeRoborev, V, clone, early, rows
 
 
 class LedgerCase(unittest.TestCase):
@@ -18,7 +18,7 @@ class LedgerCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.path = pathlib.Path(self._tmp.name) / "sub" / "ledger.db"
-        self.led = Ledger(self.path)
+        self.led = Ledger(self.path, now=early)
         self.addCleanup(self.led.close)
 
 

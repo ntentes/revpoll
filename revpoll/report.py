@@ -386,7 +386,7 @@ def _table_text(table: Table) -> list[str]:
     return lines
 
 
-def render_text(tables: list[Table], skipped: list[str]) -> str:
+def render_text(tables: list[Table], skipped: list[str], scored_from: str | None = None) -> str:
     lines: list[str] = []
     if not tables:
         lines.append("No scored reviews in this window.")
@@ -397,8 +397,12 @@ def render_text(tables: list[Table], skipped: list[str]) -> str:
     if skipped:
         lines += ["", f"{_plural(len(skipped), 'review')} skipped (roborev's output could not be read):"]
         lines += [f"  {line}" for line in skipped]
+    if scored_from:
+        lines += ["", f"Scoring reviews completed since {scored_from}. Older reviews count only if verdicts "
+                      "were recorded for them (`revpoll baseline` shows or moves this)."]
     return "\n".join(lines) + "\n"
 
 
-def render_json(tables: list[Table], skipped: list[str]) -> str:
-    return json.dumps({"tables": [asdict(table) for table in tables], "skipped": skipped}, indent=2) + "\n"
+def render_json(tables: list[Table], skipped: list[str], scored_from: str | None = None) -> str:
+    document = {"tables": [asdict(table) for table in tables], "skipped": skipped, "scored_from": scored_from}
+    return json.dumps(document, indent=2) + "\n"

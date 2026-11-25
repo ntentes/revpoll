@@ -1,11 +1,13 @@
 import io
 import json
+import os
 import pathlib
 import shlex
 import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from revpoll.cli import main
 from revpoll.hook import default_settings_path, hook_command, install_hook, uninstall_hook
@@ -29,6 +31,10 @@ class InstallTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.p = pathlib.Path(self._tmp.name) / "settings.json"
+        # install-hook also creates the ledger; keep that inside the temporary directory.
+        env = mock.patch.dict(os.environ, {"REVPOLL_DB": str(pathlib.Path(self._tmp.name) / "ledger.db")})
+        env.start()
+        self.addCleanup(env.stop)
         self.missing = pathlib.Path(self._tmp.name) / "new" / "settings.json"
 
     def test_install_into_settings_without_hooks(self):

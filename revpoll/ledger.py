@@ -8,6 +8,8 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from typing import Callable
 
 from .model import Review, review_from_json, review_to_json
 
@@ -49,6 +51,14 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 INIT_WAIT_SECONDS = 30
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# When revpoll started on this machine. Reviews completed before it were triaged, if at all,
+# without revpoll, so nothing recorded their verdicts and they must not count as unjudged.
+SCORING_STARTED = "scoring_started"
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime(TIME_FORMAT)
 
 VERDICT_COLUMNS = "review_uuid, job_id, finding, fingerprint, verdict, impact, reason, recorded_at"
 
@@ -73,8 +83,9 @@ def default_ledger_path() -> pathlib.Path:
 
 
 class Ledger:
-    def __init__(self, path: pathlib.Path):
+    def __init__(self, path: pathlib.Path, now: Callable[[], str] = utc_now):
         self.path = pathlib.Path(path)
+        self._now = now
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         # Other sessions may be writing: wait for them rather than fail.
@@ -90,6 +101,7 @@ class Ledger:
             try:
                 self._db.execute("PRAGMA journal_mode=WAL")
                 self._db.executescript(SCHEMA)
+                self._start_scoring()
                 self._db.commit()
                 return
             except sqlite3.OperationalError as exc:
@@ -98,6 +110,25 @@ class Ledger:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.05)
+
+    def _start_scoring(self) -> None:
+        """Record when scoring starts, once. A new ledger starts now.
+
+        A ledger made before this rule existed has no start recorded; it starts at its first
+        judged review, so that everything revpoll has already scored stays scored.
+        """
+        if self._db.execute("SELECT 1 FROM meta WHERE key = ?", (SCORING_STARTED,)).fetchone():
+            return
+        first_judged = self._db.execute(
+            "SELECT MIN(r.completed_at) FROM verdicts v JOIN reviews r ON r.uuid = v.review_uuid"
+        ).fetchone()[0]
+        self._db.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (SCORING_STARTED, first_judged or self._now())
+        )
+
+    def judged_review_ids(self) -> set[str]:
+        """Reviews that have at least one recorded verdict."""
+        return {uuid for (uuid,) in self._read("SELECT DISTINCT review_uuid FROM verdicts")}
 
     def close(self) -> None:
         with self._lock:
