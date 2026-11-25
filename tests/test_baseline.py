@@ -145,6 +145,15 @@ class BaselineCommandTests(BaselineCase):
         out = self.run_cli(led, ["pending", "--repo", "elsewhere"])[1]
         self.assertIn("Nothing pending among reviews of elsewhere completed since", out)
 
+    def test_pending_for_one_project_leaves_out_unreadable_reviews_of_others(self):
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        row = clone(rows("export_panel_sample.json")[0])  # project panel-sample
+        del row["document"]["findings"][0]["severity"]
+        led.save_unread(row["review_id"], json.dumps(row), "review: missing field 'severity'")
+        self.assertNotIn("could not be read", self.run_cli(led, ["pending", "--repo", "elsewhere"])[1])
+        self.assertIn("could not be read", self.run_cli(led, ["pending", "--repo", "panel-sample"])[1])
+        self.assertIn("could not be read", self.run_cli(led, ["pending"])[1])
+
     def test_an_unreadable_review_that_is_scored_is_still_reported(self):
         led = self.ledger()
         led.upsert_review(R205)  # older than the baseline, but backfilled: it has a verdict

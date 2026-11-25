@@ -198,15 +198,18 @@ SQLite's rollback journal, which relies only on file locks. That makes it
 usable on a home directory shared between machines, provided the filesystem
 gives real cross-host file locking (Lustre mounted with `flock` does; a mount
 with client-local locks does not). A ledger created in WAL mode by an earlier
-version is converted the next time it is opened with nobody else using it.
+version is converted the next time it is opened. If another session has it
+open at that moment the command stops and asks you to try again, rather than
+write to a WAL ledger that another machine may be using.
 
 ## When roborev does not answer
 
 revpoll reads reviews through the `roborev` command, which talks to roborev's
-daemon. Each call is given 20 seconds. Inside a hook a call gets 8, all of a
-hook's calls together get 15, and a ledger locked by another session is waited
-for 5, so that a hook answers well within its harness's own limit. If roborev
-does not answer:
+daemon. Each call is given 20 seconds. Inside a hook a call gets 8 and all of
+a hook's calls together get 15; each wait on a ledger that another session has
+locked is 3 seconds; and the hook stops checking after 20 seconds in all,
+letting any remaining closes through with a warning. That keeps it inside its
+harness's own limit of about 30. If roborev does not answer:
 
 - `report`, `models` and `pending` say so and show what the ledger already
   holds; `findings`, `record` and `check` stop with the reason.

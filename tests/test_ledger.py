@@ -1,4 +1,5 @@
 import dataclasses
+import gc
 import json
 import pathlib
 import sqlite3
@@ -6,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 
 from revpoll.ledger import Ledger
 from revpoll.ops import scored_reviews, sync
@@ -146,22 +148,37 @@ class BusyLedgerTests(unittest.TestCase):
         old.commit()
         old.close()
 
-    def test_a_wal_ledger_in_use_still_opens_and_is_converted_later(self):
+    def test_a_wal_ledger_in_use_is_refused_until_it_can_be_converted(self):
+        # Writing to a WAL ledger that another host has open is the unsafe case, so it is never
+        # used in WAL: this open fails, briefly, and a later one converts it.
         self.make_wal()
         reader = sqlite3.connect(self.path)
         reader.execute("BEGIN")
         reader.execute("SELECT * FROM marker").fetchall()  # holds the ledger open for reading
         started = time.monotonic()
-        led = Ledger(self.path, now=early, convert_wait=0.3)  # must not fail, and must not wait long
+        with self.assertRaisesRegex(sqlite3.OperationalError, "in use"):
+            Ledger(self.path, now=early, convert_wait=0.3)
         self.assertLess(time.monotonic() - started, 5)
-        led.set_meta("k", "v")
-        self.assertEqual(led.get_meta("k"), "v")
-        led.close()
         reader.close()
-        Ledger(self.path, now=early).close()  # nobody else has it now: converted
+        led = Ledger(self.path, now=early)  # nobody else has it now: converted
+        self.addCleanup(led.close)
+        led.set_meta("k", "v")
         check = sqlite3.connect(self.path)
         self.addCleanup(check.close)
         self.assertEqual(check.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+
+    def test_a_failed_open_does_not_leave_a_connection_behind(self):
+        self.make_wal()
+        reader = sqlite3.connect(self.path)
+        self.addCleanup(reader.close)
+        reader.execute("BEGIN")
+        reader.execute("SELECT * FROM marker").fetchall()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            with self.assertRaises(sqlite3.OperationalError):
+                Ledger(self.path, now=early, convert_wait=0.2)
+            gc.collect()
+        self.assertEqual([w for w in caught if issubclass(w.category, ResourceWarning)], [])
 
     def test_busy_timeout_bounds_how_long_a_locked_ledger_is_waited_for(self):
         Ledger(self.path, now=early).close()

@@ -13,6 +13,7 @@ from typing import Callable
 TIMEOUT_SECONDS = 20  # per roborev call; a healthy daemon answers in well under a second
 HOOK_TIMEOUT_SECONDS = 8  # one call inside a harness hook, which is itself given about 30 seconds
 HOOK_BUDGET_SECONDS = 15  # all of a hook's roborev calls together
+CURSOR_REJECTED = 3  # roborev's exit code for a cursor that belongs to another database
 PAGE_SIZE = 200  # reviews per roborev call, so one slow export cannot use up the whole timeout
 DAEMON_ALIVE_SECONDS = 120  # roborev's daemon writes its log about once a minute
 
@@ -22,6 +23,15 @@ Executor = Callable[[list[str], float], tuple[int, str, str]]
 
 class RoborevError(Exception):
     """roborev could not be run, failed, or printed something that is not JSON."""
+
+
+class RoborevFailed(RoborevError):
+    """roborev ran and exited with an error."""
+
+    def __init__(self, message: str, code: int, detail: str):
+        super().__init__(message)
+        self.code = code
+        self.detail = detail
 
 
 class RoborevUnreachable(RoborevError):
@@ -116,7 +126,8 @@ class Roborev:
     def _json(self, argv: list[str]) -> dict:
         code, out, err = self._run(argv)
         if code != 0:
-            raise RoborevError(f"`{' '.join(argv)}` failed ({code}): {err.strip() or out.strip()}")
+            detail = err.strip() or out.strip()
+            raise RoborevFailed(f"`{' '.join(argv)}` failed ({code}): {detail}", code, detail)
         try:
             data = json.loads(out)
         except json.JSONDecodeError as exc:
@@ -155,10 +166,12 @@ class Roborev:
                 argv += ["--updated-since", updated_since]
             try:
                 data = self._json(argv)
-            except RoborevUnreachable:
-                raise  # roborev never answered: nothing says the cursor is at fault
-            except RoborevError:
-                if not may_drop_cursor:
+            except RoborevFailed as failure:
+                # Drop the cursor only when roborev says the cursor is the problem: exit code 3 is
+                # its "cursor from another database", and other rejections name the cursor. Any
+                # other failure, such as roborev giving up on its own daemon, is raised as it is.
+                rejected = failure.code == CURSOR_REJECTED or "cursor" in failure.detail.lower()
+                if not (may_drop_cursor and rejected):
                     raise
                 may_drop_cursor = False
                 cursor = None

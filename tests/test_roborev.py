@@ -143,6 +143,16 @@ class RoborevTests(unittest.TestCase):
             Roborev(timeout=1, execute=slow).export(cursor="saved")
         self.assertEqual(len(calls), 1)  # no second, cursor-less call that would refetch all history
 
+    def test_only_a_cursor_complaint_drops_the_cursor(self):
+        # roborev can give up on its own daemon and exit non-zero; that says nothing about the cursor.
+        run = FakeRun([(1, "", "Error: context deadline exceeded")])
+        with self.assertRaisesRegex(RoborevError, "context deadline exceeded"):
+            Roborev(run).export(cursor="saved")
+        self.assertEqual(len(run.calls), 1)
+        run = FakeRun([(1, "", "invalid cursor token"), (0, page([]), "")])
+        Roborev(run).export(cursor="saved")
+        self.assertEqual(len(run.calls), 2)
+
     def test_calls_share_one_time_budget(self):
         clock = [0.0]
         seen = []

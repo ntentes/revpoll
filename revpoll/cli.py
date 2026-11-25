@@ -7,6 +7,7 @@ import contextlib
 import pathlib
 import sqlite3
 import sys
+import time
 from datetime import datetime
 
 from . import hook, ops, report
@@ -16,7 +17,9 @@ from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, Roborev
 from .settings import Settings, load_settings
 
 OK, INCOMPLETE, FAILED = 0, 1, 3
-HOOK_LEDGER_WAIT_SECONDS = 5
+HOOK_LEDGER_WAIT_SECONDS = 3  # per wait on a ledger another session has locked
+HOOK_DEADLINE_SECONDS = 20  # the whole hook invocation; harnesses allow about 30
+_clock = time.monotonic
 
 RECORD_HELP = f"""\
 Record a verdict for each finding of a review. Reads a JSON array on stdin:
@@ -77,7 +80,8 @@ def _cmd_check(args, ledger, roborev, stdin, out, err) -> int:
 
 
 def _cmd_pending(args, ledger, roborev, stdin, out, err) -> int:
-    skipped = _refresh(ledger, roborev, err)
+    _refresh(ledger, roborev, err)
+    skipped = ops.unread_notes(ledger, project=args.repo)
     found = ops.pending(ledger, project=args.repo, include_open=args.all)
 
     def report_skipped():
@@ -207,22 +211,28 @@ def _run_hook(args, ledger, roborev, stdin, out, err, warning) -> int:
     # roborev calls and ledger waits a check needs. So: one time budget for all roborev calls in
     # this invocation, and short waits on a ledger that another session has locked.
     client = roborev or Roborev(timeout=HOOK_TIMEOUT_SECONDS, budget=HOOK_BUDGET_SECONDS)
+    deadline = _clock() + HOOK_DEADLINE_SECONDS
+    opened: list[Ledger] = []  # the hook's own ledger, opened on the first close and reused
 
     def check_job(job_id: int) -> ops.CheckResult:
-        opened = ledger or Ledger(default_ledger_path(), busy_timeout=HOOK_LEDGER_WAIT_SECONDS,
-                                  init_wait=HOOK_LEDGER_WAIT_SECONDS, convert_wait=1)
-        try:
-            return ops.check(job_id, opened, client)
-        finally:
-            if ledger is None:
-                opened.close()
+        # One overall limit for the invocation: past it, the remaining closes fail open.
+        if _clock() > deadline:
+            raise TimeoutError(f"revpoll ran out of time ({HOOK_DEADLINE_SECONDS}s) before checking this review")
+        if ledger is None and not opened:
+            opened.append(Ledger(default_ledger_path(), busy_timeout=HOOK_LEDGER_WAIT_SECONDS,
+                                 init_wait=HOOK_LEDGER_WAIT_SECONDS, convert_wait=1))
+        return ops.check(job_id, ledger or opened[0], client)
 
     agent = args.agent
     if agent not in hook.AGENTS:
         unknown = f"unknown --agent {agent!r}; answering as claude-code"
         warning = f"{warning}; {unknown}" if warning else unknown
         agent = "claude-code"
-    return hook.run_hook(stdin, out, err, check_job, args.settings.enforce, warning=warning, agent=agent)
+    try:
+        return hook.run_hook(stdin, out, err, check_job, args.settings.enforce, warning=warning, agent=agent)
+    finally:
+        for own in opened:
+            own.close()
 
 
 def build_parser() -> argparse.ArgumentParser:

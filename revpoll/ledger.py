@@ -98,9 +98,15 @@ class Ledger:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
         self._db = self._connect()
-        with self._lock:
-            self._initialise(init_wait)
-            self._leave_wal(convert_wait)
+        try:
+            with self._lock:
+                self._initialise(init_wait)
+                self._leave_wal(convert_wait)
+        except BaseException:
+            # Do not leave a half-opened connection behind: it can hold a lock that stops the
+            # next attempt, here or in another session.
+            self._db.close()
+            raise
 
     def _connect(self) -> sqlite3.Connection:
         # Other sessions may be writing: wait for them rather than fail.
@@ -128,10 +134,11 @@ class Ledger:
         The ledger may sit on a network home directory shared by several hosts. WAL needs shared
         memory, which hosts do not share; the rollback journal needs only file locks.
 
-        Changing mode needs the file to itself. If another session has it open, this one keeps
-        working in WAL and the next open tries again: being available matters more than
-        converting right now. The connection is reopened between attempts because a failed
-        attempt can leave it holding a lock that would stop the other session converting too.
+        Changing mode needs the file to itself. If another session still has it open when the
+        wait runs out, this open fails: using the ledger in WAL while another host may have it
+        open is exactly the unsafe case, and a refused command can simply be run again. The
+        connection is reopened between attempts because a failed attempt can leave it holding
+        a lock that would stop the other session converting too.
         """
         if self._db.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
             return
@@ -146,7 +153,10 @@ class Ledger:
             self._db.close()
             self._db = self._connect()
             if time.monotonic() >= deadline:
-                return
+                raise sqlite3.OperationalError(
+                    f"the ledger {self.path} is in use by another session and has not yet been moved "
+                    "off WAL mode, so it cannot be opened safely; try again in a moment"
+                )
             time.sleep(0.05)
 
     def _start_scoring(self) -> None:

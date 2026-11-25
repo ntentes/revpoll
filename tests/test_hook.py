@@ -347,8 +347,39 @@ class HookCliTests(unittest.TestCase):
             out, err = io.StringIO(), io.StringIO()
             main(["hook"], stdin=io.StringIO(json.dumps(bash("git status"))), stdout=out, stderr=err,
                  ledger=led, settings=Settings())
-        made.assert_called_once_with(timeout=HOOK_TIMEOUT_SECONDS, budget=HOOK_BUDGET_SECONDS)
-        self.assertLess(HOOK_BUDGET_SECONDS + 5, 30)  # roborev budget plus the ledger wait fits a 30s hook limit
+        made.assert_called_once_with(timeout=8, budget=15)  # literal: these are the promised limits
+        self.assertEqual((HOOK_TIMEOUT_SECONDS, HOOK_BUDGET_SECONDS), (8, 15))
+
+    def test_one_ledger_is_opened_for_all_the_closes_in_a_command(self):
+        real = Ledger
+
+        with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "ledger.db")}), \
+                mock.patch("revpoll.cli.Ledger", side_effect=lambda *a, **k: real(*a, **k)) as opened:
+            out, err = io.StringIO(), io.StringIO()
+            main(["hook"], stdin=io.StringIO(json.dumps(bash("roborev close 205; roborev close 205; roborev close 205"))),
+                 stdout=out, stderr=err, roborev=FakeRoborev(jobs={205: JobInfo(205, R205.uuid, "synthesis")}),
+                 settings=Settings())
+        self.assertEqual(opened.call_count, 1)
+        self.assertEqual(opened.call_args.kwargs["busy_timeout"], 3)
+
+    def test_the_hook_stops_checking_when_its_time_is_up(self):
+        led = Ledger(self.tmp / "ledger.db")
+        self.addCleanup(led.close)
+        led.upsert_review(R205)
+        ticks = iter([0.0, 1.0])  # the hook starts at 0; the first close is checked at 1s
+
+        def clock():
+            return next(ticks, 1000.0)  # every later look at the clock is long past the limit
+
+        with mock.patch("revpoll.cli._clock", side_effect=clock):
+            out, err = io.StringIO(), io.StringIO()
+            code = main(["hook"], stdin=io.StringIO(json.dumps(bash("roborev close 999; roborev close 205"))),
+                        stdout=out, stderr=err, ledger=led,
+                        roborev=FakeRoborev(jobs={205: JobInfo(205, R205.uuid, "synthesis"),
+                                                  999: JobInfo(999, "00000000-0000-0000-0000-000000000999", "")}),
+                        settings=Settings())
+        self.assertEqual(code, 0)  # 205 has unjudged findings, but there was no time left to check it
+        self.assertIn("ran out of time", json.loads(out.getvalue())["systemMessage"])
 
     def test_unrelated_commands_never_touch_the_ledger(self):
         with mock.patch.dict(os.environ, {"REVPOLL_DB": str(self.tmp / "never" / "ledger.db")}):

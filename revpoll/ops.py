@@ -99,8 +99,9 @@ def set_baseline(ledger: Ledger, when: str, now: Callable[[], str] = utc_now) ->
     return moment
 
 
-def unread_notes(ledger: Ledger) -> list[str]:
-    """One line per review roborev returned that revpoll could not read, from the baseline on.
+def unread_notes(ledger: Ledger, project: str | None = None) -> list[str]:
+    """One line per review roborev returned that revpoll could not read, from the baseline on,
+    optionally for one project only.
 
     Unreadable reviews from before scoring started would not be counted anyway, so they are
     not worth a warning on every report.
@@ -110,9 +111,12 @@ def unread_notes(ledger: Ledger) -> list[str]:
     notes = []
     for uuid, raw_row, reason in ledger.unread():
         try:
-            completed = json.loads(raw_row).get("completed_at")
+            row = json.loads(raw_row)
+            completed, row_project = row.get("completed_at"), row.get("project")
         except (json.JSONDecodeError, AttributeError):
-            completed = None
+            completed, row_project = None, None
+        if project is not None and isinstance(row_project, str) and row_project != project:
+            continue
         # A review with recorded verdicts is on the scoreboard whatever its date, so it is reported.
         if isinstance(completed, str) and completed < start and uuid not in judged:
             continue
