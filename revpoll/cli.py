@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import pathlib
 import sqlite3
 import sys
@@ -158,6 +159,33 @@ def _date(text: str) -> str:
     return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
 
 
+class _Unresolvable(OSError):
+    def __init__(self, which):
+        super().__init__(which)
+        self.which = which
+
+
+def _resolve(path, which):
+    try:
+        resolved = pathlib.Path(path).resolve()
+        try:
+            os.stat(resolved)  # newer Pythons leave a symlink loop unresolved instead of raising
+        except FileNotFoundError:
+            pass
+        return resolved
+    except (RuntimeError, OSError):
+        raise _Unresolvable(which) from None
+
+
+def _same_file(html, other) -> bool:
+    """True when both names reach the same file: hard links and symlinks included."""
+    target = _resolve(html, "html")
+    guarded = _resolve(other, "other")
+    if target.exists() and guarded.exists():
+        return os.path.samefile(target, guarded)
+    return target == guarded
+
+
 def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
     if args.details and (args.json or args.html):
         print("revpoll: --details prints finding text and cannot be combined with --json or --html", file=err)
@@ -168,6 +196,11 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
     if args.repo is not None and not args.repo.strip():
         print("revpoll: --repo needs a project name", file=err)
         return INCOMPLETE
+    for option in ("html", "notes", "since", "until"):
+        value = getattr(args, option)
+        if value is not None and not value.strip():
+            print(f"revpoll: --{option} needs a value", file=err)
+            return INCOMPLETE
     try:
         since = _date(args.since) if args.since else None
         until = _date(args.until) if args.until else None
@@ -175,9 +208,16 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
         print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
         return INCOMPLETE
     if args.html:
-        target = pathlib.Path(args.html).resolve()
         for guarded in (args.notes, getattr(ledger, "path", None)):
-            if guarded and pathlib.Path(guarded).resolve() == target:
+            if not guarded:
+                continue
+            try:
+                same = _same_file(args.html, guarded)
+            except (RuntimeError, OSError) as exc:
+                bad = args.html if isinstance(exc, _Unresolvable) and exc.which == "html" else guarded
+                print(f"revpoll: cannot resolve {bad}", file=err)
+                return INCOMPLETE
+            if same:
                 print(f"revpoll: --html would overwrite {guarded}; choose another path", file=err)
                 return INCOMPLETE
     notes = None

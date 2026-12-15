@@ -305,7 +305,7 @@ def _load_notes(text: str) -> dict:
     try:
         if len(written) != 10:
             raise ValueError(written)
-        datetime.date.fromisoformat(written)
+        datetime.datetime.strptime(written, "%Y-%m-%d")
     except ValueError:
         raise NotesError('"written" must be a date as YYYY-MM-DD') from None
     try:
@@ -339,7 +339,7 @@ def _load_notes(text: str) -> dict:
         for model in models:
             for impact in HIGH_PLUS:
                 have = sum(1 for i in entry["items"] if i["model"] == model and i["impact"] == impact)
-                if have != counts.get(model, {}).get(impact, 0):
+                if have > counts.get(model, {}).get(impact, 0):
                     raise NotesError(f'line-up {key!r}: items do not match counts for {model!r} ({impact})')
         pair_key = tuple(sorted(models))
         if pair_key in lineups:

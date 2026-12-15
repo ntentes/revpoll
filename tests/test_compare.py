@@ -1,6 +1,7 @@
 import dataclasses
 import io
 import json
+import os
 import pathlib
 import re
 import tempfile
@@ -213,14 +214,6 @@ class CompareCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("notes file", err)
 
-
-def notes_for(counts, text="<b>XSS</b> in a table", items=None):
-    if items is None:
-        items = [{"model": SONNET, "impact": "high", "text": text}]
-    return load_notes(json.dumps({"written": "2026-12-15", "lineups": [{"models": [SOL, SONNET],
-        "counts": counts, "items": items}]}))
-
-
     def test_html_will_not_overwrite_its_inputs(self):
         notes = self.dir / "notes.json"
         notes.write_text(json.dumps({"written": "2026-12-15", "lineups": []}))
@@ -240,6 +233,48 @@ def notes_for(counts, text="<b>XSS</b> in a table", items=None):
             code, out, err = self.run_cli(["compare", "--repo", value])
             self.assertEqual(code, 1)
             self.assertIn("revpoll: --repo needs a project name", err)
+
+    def test_empty_options_are_usage_errors(self):
+        for opt in ("--html", "--notes", "--since", "--until"):
+            for value in ("", "  "):
+                with self.subTest(opt=opt, value=value):
+                    argv = ["compare", opt, value]
+                    if opt == "--notes":
+                        argv += ["--html", str(self.dir / "p.html")]
+                    code, out, err = self.run_cli(argv)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"revpoll: {opt} needs a value", err)
+
+    def test_html_will_not_overwrite_a_hard_link_to_its_notes(self):
+        notes = self.dir / "notes.json"
+        notes.write_text(json.dumps({"written": "2026-12-15", "lineups": []}))
+        link = self.dir / "page.html"
+        os.link(notes, link)
+        before = notes.read_bytes()
+        code, out, err = self.run_cli(["compare", "--html", str(link), "--notes", str(notes)])
+        self.assertEqual(code, 1)
+        self.assertIn("--html would overwrite", err)
+        self.assertEqual(notes.read_bytes(), before)
+
+    def test_symlink_loop_is_a_usage_error(self):
+        a, b = self.dir / "a", self.dir / "b"
+        a.symlink_to(b)
+        b.symlink_to(a)
+        code, out, err = self.run_cli(["compare", "--html", str(a)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"revpoll: cannot resolve {a}", err)
+        notes = self.dir / "notes.json"
+        notes.write_text(json.dumps({"written": "2026-12-15", "lineups": []}))
+        code, out, err = self.run_cli(["compare", "--html", str(self.dir / "p.html"), "--notes", str(a)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"revpoll: cannot resolve {a}", err)
+
+
+def notes_for(counts, text="<b>XSS</b> in a table", items=None):
+    if items is None:
+        items = [{"model": SONNET, "impact": "high", "text": text}]
+    return load_notes(json.dumps({"written": "2026-12-15", "lineups": [{"models": [SOL, SONNET],
+        "counts": counts, "items": items}]}))
 
 
 class HtmlTests(unittest.TestCase):
@@ -311,13 +346,14 @@ class HtmlTests(unittest.TestCase):
             (one(counts={"c": {"high": 1}}), "not one of the two models"),
             (one(items=[dict(item, text="\ud800")], counts={"a": {"high": 1}}), "not valid Unicode"),
             (one(items=[item]), "items do not match counts"),
-            (one(counts={"a": {"high": 2}}, items=[item]), "items do not match counts"),
+            (one(counts={"a": {"high": 1}}, items=[item, item]), "items do not match counts"),
             (one(counts={"a": {"critical": 1}}, items=[item]), "items do not match counts"),
             (json.dumps({"written": "2026-13-45", "lineups": []}), "written"),
             (json.dumps({"written": "2026-1-5", "lineups": []}), "written"),
             (json.dumps({"written": "20261215", "lineups": []}), "written"),
             (json.dumps({"written": "2026-12-15T00:00", "lineups": []}), "written"),
             (json.dumps({"written": "x", "lineups": []}), "written"),
+            (json.dumps({"written": "2026-W01-1", "lineups": []}), "written"),
             ("[" * 100000, "could not be read"),
             ('{"written": "2026-12-15", "lineups": [], "n": 1' + "0" * 5000 + "}", "could not be read"),
         ]
@@ -327,6 +363,13 @@ class HtmlTests(unittest.TestCase):
                     load_notes(bad)
         # the lone-surrogate case must arrive as a JSON escape, not a Python one
         self.assertIn("\\ud800", cases[14][0])
+
+    def test_notes_may_list_fewer_items_than_counts(self):
+        for counts, items in (({"a": {"high": 2}}, [{"model": "a", "impact": "high", "text": "t"}]),
+                              ({"a": {"high": 1}}, [])):
+            entry = {"models": ["a", "b"], "counts": counts, "items": items}
+            loaded = load_notes(json.dumps({"written": "2026-12-15", "lineups": [entry]}))
+            self.assertEqual(loaded["lineups"][("a", "b")]["counts"], counts)
 
     def test_coverage_rows_and_cells(self):
         page = self.page()
