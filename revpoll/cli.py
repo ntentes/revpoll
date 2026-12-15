@@ -188,20 +188,30 @@ def _same_file(html, other) -> bool:
 
 
 def _write_atomically(target: pathlib.Path, text: str) -> None:
-    """Write beside the target, then rename: a failed write never leaves half a page."""
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False) as tmp:
-        name = tmp.name
-        try:
-            tmp.write(text)
-        except BaseException:
-            tmp.close()
-            os.unlink(name)
-            raise
+    """Write beside the target, then rename: a failed write never leaves half a page or a temp file."""
+    if target.exists():
+        mode = target.stat().st_mode & 0o777
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    tmp = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False)
+    name = tmp.name
     try:
-        os.chmod(name, target.stat().st_mode & 0o777 if target.exists() else 0o644)  # not the temp file's 0600
+        tmp.write(text)
+        tmp.flush()
+        tmp.close()
+        os.chmod(name, mode)  # not the temp file's 0600
         os.replace(name, target)
     except BaseException:
-        os.unlink(name)
+        try:
+            tmp.close()
+        except OSError:
+            pass
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
         raise
 
 

@@ -6,6 +6,7 @@ import pathlib
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 from revpoll.cli import main
 from revpoll.compare import REASONS, NotesError, Serious, build, load_notes, notes_problems, reason_group, render_html, select
@@ -247,6 +248,22 @@ class CompareCliTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.dir.iterdir() if p.suffix != ".db" and "ledger" not in p.name),
                          ["ok.html"])
 
+    def test_new_page_respects_umask(self):
+        old = os.umask(0o077)
+        self.addCleanup(os.umask, old)
+        target = self.dir / "private.html"
+        code, out, err = self.run_cli(["compare", "--html", str(target)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_failed_replace_leaves_no_temp_file(self):
+        before = sorted(p.name for p in self.dir.iterdir())
+        with mock.patch("revpoll.cli.os.replace", side_effect=OSError("boom")):
+            code, out, err = self.run_cli(["compare", "--html", str(self.dir / "x.html")])
+        self.assertEqual(code, 1)
+        self.assertIn("boom", err)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), before)
+
     def test_json_and_html_are_exclusive(self):
         target = self.dir / "page.html"
         code, out, err = self.run_cli(["compare", "--json", "--html", str(target)])
@@ -402,9 +419,16 @@ class HtmlTests(unittest.TestCase):
         self.assertNotIn("1 critical or high findings", one)
 
     def test_a_notes_entry_with_no_items_has_no_section(self):
-        page = self.page(notes_for({}, items=[]))
+        page = self.page(notes_for({SONNET: {"high": 1}}, items=[]))
         self.assertNotIn("only one model raised", page)
         self.assertIn("only one model raised", self.page(notes_for({SONNET: {"high": 1}})))
+
+    def test_empty_notes_warn_only_when_counts_differ(self):
+        self.assertNotIn("only one model raised", self.page(notes_for({SONNET: {"high": 1}}, items=[])))
+        stale = self.page(notes_for({SONNET: {"high": 2}}, items=[]))
+        self.assertIn("only one model raised", stale)
+        self.assertIn("may be out of date", stale)
+        self.assertNotIn("<ul><li>", stale)
 
     def test_invalid_is_defined_as_not_a_real_problem(self):
         self.assertIn("not a real problem: wrong, stale, or an intentional choice", self.page())

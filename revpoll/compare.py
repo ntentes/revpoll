@@ -459,17 +459,21 @@ def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
     out.append(_table(header, rows))
 
     entry = (notes or {}).get("lineups", {}).get(pair.lineup)
-    if entry and entry["items"]:
-        out.append("<h3>The serious findings only one model raised</h3>")
-        line = f"Written by hand as of {_e(notes['written'])}."
+    if entry:
         now = serious_counts(result, pair.lineup)
-        if not _counts_match(entry["counts"], now, list(pair.lineup)):
-            line += (" The counts have changed since then, so this list may be out of date.")
-        out.append(f'<p class="note">{line}</p><ul>')
-        for item in entry["items"]:
-            out.append(f"<li><strong>{_e(item['impact'].capitalize())}</strong>, only {_e(item['model'])}: "
-                       f"{_e(item['text'])}</li>")
-        out.append("</ul>")
+        stale = not _counts_match(entry["counts"], now, list(pair.lineup))
+        if entry["items"] or stale:
+            out.append("<h3>The serious findings only one model raised</h3>")
+            line = f"Written by hand as of {_e(notes['written'])}."
+            if stale:
+                line += (" The counts have changed since then, so this list may be out of date.")
+            out.append(f'<p class="note">{line}</p>')
+            if entry["items"]:
+                out.append("<ul>")
+                for item in entry["items"]:
+                    out.append(f"<li><strong>{_e(item['impact'].capitalize())}</strong>, only {_e(item['model'])}: "
+                               f"{_e(item['text'])}</li>")
+                out.append("</ul>")
     return out
 
 
