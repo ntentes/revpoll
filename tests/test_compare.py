@@ -1,11 +1,17 @@
 import dataclasses
+import io
+import json
+import pathlib
+import tempfile
 import unittest
 
+from revpoll.cli import main
 from revpoll.compare import REASONS, build, reason_group, select
+from revpoll.ledger import Ledger
 from revpoll.report import build as report_build
-from revpoll.settings import DEFAULT_REASON_GROUPS
+from revpoll.settings import DEFAULT_REASON_GROUPS, Settings
 
-from tests.helpers import ALL, R205, R214, V
+from tests.helpers import ALL, R205, R214, FailingRoborev, FakeRoborev, V, early
 from tests.test_report import VERDICTS_205, verdict_map
 
 SONNET, SOL = "claude-sonnet-5-5", "gpt-5.6-sol"
@@ -124,3 +130,75 @@ class SelectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareCliTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = pathlib.Path(self._tmp.name)
+        self.led = Ledger(self.dir / "ledger.db", now=early)
+        self.addCleanup(self.led.close)
+        for review in ALL:
+            self.led.upsert_review(review)
+        self.led.add_verdicts(list(DEFAULT.values()), {})
+
+    def run_cli(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = main(argv, stdout=out, stderr=err, ledger=self.led, roborev=FakeRoborev(), settings=Settings())
+        return code, out.getvalue(), err.getvalue()
+
+    def test_text(self):
+        code, out, err = self.run_cli(["compare"])
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"{SONNET} + {SOL}", out)
+        self.assertIn("4 reviews", out)
+        self.assertIn("Invalid per 100 reviews", out)
+
+    def test_json_has_counts_and_no_text(self):
+        code, out, err = self.run_cli(["compare", "--json"])
+        self.assertEqual(code, 0, err)
+        doc = json.loads(out)
+        self.assertEqual(doc["skipped_lineups"], 1)
+        self.assertEqual(doc["unreadable_reviews"], 0)
+        self.assertEqual(doc["lineups"][0]["lineup"], [SONNET, SOL])
+        for f in R205.findings:
+            self.assertNotIn(f.problem[:40], out)
+        self.assertNotIn(R205.uuid, out)
+
+    def test_lineup_selects_and_unknown_is_an_error(self):
+        code, out, err = self.run_cli(["compare", "--json", "--lineup", SOL, SONNET])
+        self.assertEqual((code, len(json.loads(out)["lineups"])), (0, 1))
+        code, out, err = self.run_cli(["compare", "--lineup", "a", "b"])
+        self.assertEqual(code, 1)
+        self.assertIn("available", err)
+
+    def test_json_and_html_are_exclusive(self):
+        target = self.dir / "page.html"
+        code, out, err = self.run_cli(["compare", "--json", "--html", str(target)])
+        self.assertNotEqual(code, 0)
+        self.assertFalse(target.exists())
+
+    def test_no_snapshot_from_data_that_could_not_be_refreshed(self):
+        target = self.dir / "page.html"
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["compare", "--html", str(target)], stdout=out, stderr=err, ledger=self.led,
+                    roborev=FailingRoborev(), settings=Settings())
+        self.assertEqual(code, 3)
+        self.assertFalse(target.exists())
+        code = main(["compare"], stdout=io.StringIO(), stderr=io.StringIO(), ledger=self.led,
+                    roborev=FailingRoborev(), settings=Settings())
+        self.assertEqual(code, 0)
+
+    def test_text_shows_counts_and_unattributed(self):
+        code, out, err = self.run_cli(["compare"])
+        self.assertIn("Fixed / declined / invalid", out)
+        self.assertIn("4 / 1 / 2", out)
+        self.assertIn("0 unattributed", out)
+
+    def test_details_is_terminal_only(self):
+        code, out, err = self.run_cli(["compare", "--details", "--json"])
+        self.assertEqual(code, 1)
+        self.assertIn("--details", err)
+        code, out, err = self.run_cli(["compare", "--details"])
+        self.assertEqual(code, 0, err)

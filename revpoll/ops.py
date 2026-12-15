@@ -96,7 +96,8 @@ def set_baseline(ledger: Ledger, when: str, now: Callable[[], str] = utc_now) ->
     return moment
 
 
-def unread_notes(ledger: Ledger, project: str | None = None) -> list[str]:
+def unread_notes(ledger: Ledger, project: str | None = None, since: str | None = None,
+                 until: str | None = None) -> list[str]:
     """One line per review roborev returned that revpoll could not read, from the baseline on,
     optionally for one project only.
 
@@ -116,6 +117,9 @@ def unread_notes(ledger: Ledger, project: str | None = None) -> list[str]:
             continue
         # A review with recorded verdicts is on the scoreboard whatever its date, so it is reported.
         if isinstance(completed, str) and completed < start and uuid not in judged:
+            continue
+        dated = isinstance(completed, str) and re.match(r"\d{4}-\d{2}-\d{2}", completed)
+        if dated and ((since and completed < since) or (until and completed >= until)):
             continue
         notes.append(f"review {uuid}: {reason}")
     return notes

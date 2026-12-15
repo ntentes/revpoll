@@ -10,8 +10,8 @@ import sys
 import time
 from datetime import datetime
 
-from . import hook, ops, report
-from .ledger import EARLIER, NEW, SCORING_STARTED, Ledger, default_ledger_path
+from . import compare, hook, ops, report
+from .ledger import EARLIER, NEW, SCORING_STARTED, Ledger, default_ledger_path, utc_now
 from .record import IMPACT_HELP, RecordError
 from .roborev import HOOK_BUDGET_SECONDS, HOOK_TIMEOUT_SECONDS, Roborev, RoborevError
 from .settings import Settings, load_settings
@@ -158,6 +158,67 @@ def _date(text: str) -> str:
     return datetime.strptime(text, "%Y-%m-%d").strftime("%Y-%m-%d")
 
 
+def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
+    if args.details and (args.json or args.html):
+        print("revpoll: --details prints finding text and cannot be combined with --json or --html", file=err)
+        return INCOMPLETE
+    if args.notes and not args.html:
+        print("revpoll: --notes needs --html", file=err)
+        return INCOMPLETE
+    try:
+        since = _date(args.since) if args.since else None
+        until = _date(args.until) if args.until else None
+    except ValueError:
+        print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
+        return INCOMPLETE
+    notes = None
+    if args.notes:
+        try:
+            notes = compare.load_notes(pathlib.Path(args.notes).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, compare.NotesError) as exc:
+            print(f"revpoll: notes file {args.notes}: {exc}", file=err)
+            return INCOMPLETE
+    try:
+        ops.sync(ledger, roborev)
+    except RoborevError as exc:
+        if args.json or args.html:
+            # A snapshot is published: never write one from data that could not be refreshed.
+            print(f"revpoll: could not refresh from roborev ({exc}); no snapshot written", file=err)
+            return FAILED
+        print(f"revpoll: could not refresh from roborev ({exc}); showing what the ledger holds", file=err)
+    unreadable = len(ops.unread_notes(ledger, project=args.repo, since=since, until=until))
+    result = compare.build(
+        ops.scored_reviews(ledger, since=since, until=until, project=args.repo),
+        ledger.latest_verdicts(),
+        aliases=args.settings.model_aliases,
+        reason_groups=args.settings.invalid_reason_groups,
+    )
+    if args.lineup:
+        wanted = [tuple(sorted(pair)) for pair in args.lineup]
+        available = [p.lineup for p in result.pairs]
+        unknown = [w for w in wanted if w not in available]
+        if unknown:
+            names = "; ".join(" and ".join(repr(x) for x in p) for p in available) or "none"
+            print(f"revpoll: no two-model line-up of {unknown[0][0]!r} and {unknown[0][1]!r} in these reviews; "
+                  f"available: {names}", file=err)
+            return INCOMPLETE
+        result = compare.select(result, wanted)
+    scored_from = ops.baseline(ledger)
+    if args.details:
+        out.write(compare.render_details(result))
+    elif args.json:
+        out.write(compare.render_json(result, unreadable, scored_from))
+    elif args.html:
+        page = compare.render_html(result, unreadable, scored_from, snapshot_at=utc_now(), notes=notes)
+        pathlib.Path(args.html).write_text(page, encoding="utf-8")
+        for problem in compare.notes_problems(result, notes):
+            print(f"revpoll: {problem}", file=err)
+        print(f"wrote {args.html}", file=out)
+    else:
+        out.write(compare.render_text(result, unreadable, scored_from))
+    return OK
+
+
 def _cmd_report(args, ledger, roborev, stdin, out, err) -> int:
     try:
         since = _date(args.since) if args.since else None
@@ -294,6 +355,20 @@ def build_parser() -> argparse.ArgumentParser:
                      help="separate tables for the same model through different harnesses")
     rep.add_argument("--json", action="store_true", help="print JSON instead of text")
     rep.set_defaults(run=_cmd_report)
+
+    cmp = sub.add_parser("compare", help="compare two models that reviewed the same commits")
+    cmp.add_argument("--since", help="only reviews completed on or after this date (YYYY-MM-DD)")
+    cmp.add_argument("--until", help="only reviews completed before this date (YYYY-MM-DD)")
+    cmp.add_argument("--repo", help="only reviews of this project (roborev's project name)")
+    cmp.add_argument("--lineup", action="append", nargs=2, metavar=("MODEL", "MODEL"),
+                     help="only the line-up of these two models, as `report` labels them (repeatable)")
+    fmt = cmp.add_mutually_exclusive_group()
+    fmt.add_argument("--json", action="store_true", help="print counts as JSON")
+    fmt.add_argument("--html", metavar="FILE", help="write a self-contained HTML page")
+    cmp.add_argument("--notes", metavar="FILE", help="with --html: hand-written notes (JSON) to include")
+    cmp.add_argument("--details", action="store_true",
+                     help="print, here only, the fixed critical or high findings only one model raised")
+    cmp.set_defaults(run=_cmd_compare)
 
     base = sub.add_parser(
         "baseline",

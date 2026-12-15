@@ -249,6 +249,27 @@ class BaselineCommandTests(BaselineCase):
         led.save_unread(R205.uuid, json.dumps(row), "review: missing field 'severity'")
         self.assertEqual(len(unread_notes(led)), 1)
 
+    def test_unreadable_reviews_outside_a_window_are_left_out(self):
+        led = self.ledger(now="2020-01-01T00:00:00Z")
+        row = clone(rows("export_panel_sample.json")[0])
+        del row["document"]["findings"][0]["severity"]
+        led.save_unread(row["review_id"], json.dumps(row), "review: missing field 'severity'")
+        when = row["completed_at"][:10]
+        self.assertEqual(len(unread_notes(led, since=when)), 1)
+        self.assertEqual(len(unread_notes(led, since="2999-01-01")), 0)
+        self.assertEqual(len(unread_notes(led, until="2000-01-01")), 0)
+        undated = clone(row)
+        undated["review_id"] = "00000000-0000-0000-0000-00000000dead"
+        del undated["completed_at"]
+        led.save_unread(undated["review_id"], json.dumps(undated), "review: missing field 'completed_at'")
+        self.assertEqual(len(unread_notes(led, since="2999-01-01")), 1)  # no readable date: still counted
+        odd = clone(row)
+        odd["review_id"] = "00000000-0000-0000-0000-00000000beef"
+        odd["completed_at"] = "unknown"
+        led.save_unread(odd["review_id"], json.dumps(odd), "review: bad completed_at")
+        # the dated row (inside the window), the undated row and the "unknown" row all count
+        self.assertEqual(len(unread_notes(led, until="2026-12-31", since="2026-01-01")), 3)
+
     def test_report_says_when_scoring_started(self):
         led = self.ledger(now="2026-11-24T19:58:00Z")
         for review in ALL:

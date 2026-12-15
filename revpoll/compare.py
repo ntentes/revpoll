@@ -3,12 +3,13 @@ how serious its valid findings were, and whether each caught the other's serious
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 
 from .ledger import Verdict
 from .model import Review
-from .report import HIGH_PLUS, IMPACT_ORDER, VALID, _final_verdict, labels_for
+from .report import HIGH_PLUS, IMPACT_ORDER, VALID, _final_verdict, _grid, labels_for
 from .settings import DEFAULT_REASON_GROUPS
 
 REASONS = ("stale", "intentional", "wrong")
@@ -180,3 +181,98 @@ def select(result: Comparison, wanted: list[tuple[str, ...]]) -> Comparison:
     keep = set(wanted)
     return replace(result, pairs=[p for p in result.pairs if p.lineup in keep],
                    serious=[s for s in result.serious if s.lineup in keep])
+
+
+def per100(n: int, reviews: int) -> float | None:
+    return 100 * n / reviews if reviews else None
+
+
+def share(n: int, d: int) -> float | None:
+    return n / d if d else None
+
+
+def _num(value: float | None) -> str:
+    return "-" if value is None else f"{value:.1f}"
+
+
+def _pct(value: float | None) -> str:
+    return "-" if value is None else f"{value * 100:.0f}%"
+
+
+def _high_plus(counts: dict[str, int]) -> int:
+    return sum(counts[k] for k in HIGH_PLUS)
+
+
+def _serious_coverage(m: Member) -> tuple[int, int]:
+    n = sum(c.n for c in m.coverage if c.impact in HIGH_PLUS)
+    also = sum(c.also for c in m.coverage if c.impact in HIGH_PLUS)
+    return n, also
+
+
+def render_text(result: Comparison, unreadable: int, scored_from: str | None) -> str:
+    lines: list[str] = []
+    if not result.pairs:
+        lines.append("No two-model line-ups in these reviews.")
+    for index, pair in enumerate(result.pairs):
+        if index:
+            lines.append("")
+        r = pair.reviews
+        a, b = pair.members
+        lines += [
+            f"Line-up: {' + '.join(pair.lineup)}",
+            f"  {r} review{'s' if r != 1 else ''}, {pair.first[:10]} to {pair.last[:10]}; "
+            f"{pair.unjudged} unjudged findings, {pair.unattributed} unattributed",
+            "",
+        ]
+        body = []
+        for title, fn in (
+            ("Raised (judged)", lambda m: f"{m.all.raised} ({m.all.judged})"),
+            ("Fixed / declined / invalid", lambda m: f"{m.all.fix} / {m.all.decline} / {m.all.invalid}"),
+            ("Valid by impact, critical/high/medium/low",
+             lambda m: "/".join(str(m.all.valid_by_impact[k]) for k in IMPACT_ORDER)),
+            ("Invalid per 100 reviews", lambda m: _num(per100(m.all.invalid, r))),
+            ("  stale", lambda m: _num(per100(m.all.invalid_by_reason["stale"], r))),
+            ("  intentional", lambda m: _num(per100(m.all.invalid_by_reason["intentional"], r))),
+            ("  wrong", lambda m: _num(per100(m.all.invalid_by_reason["wrong"], r))),
+            ("  on its own", lambda m: _num(per100(m.alone.invalid, r))),
+            ("Valid per 100 reviews", lambda m: _num(per100(m.all.fix + m.all.decline, r))),
+            ("  on its own", lambda m: _num(per100(m.alone.fix + m.alone.decline, r))),
+            ("  on its own, high or critical", lambda m: _num(per100(_high_plus(m.alone.valid_by_impact), r))),
+            ("Critical or high (fixed), other also raised",
+             lambda m: "{1} of {0}".format(*_serious_coverage(m))),
+        ):
+            body.append([title, fn(a), fn(b)])
+        lines += _grid(["", a.label, b.label], body)
+        keyword = pair.invalid_reason_from_keywords
+        if keyword:
+            lines.append(f"  {keyword} invalid verdicts had no \"why\"; grouped by the words of their reason")
+    if result.skipped_lineups:
+        lines += ["", f"{result.skipped_lineups} line-ups of one or three or more models not compared."]
+    if unreadable:
+        lines += ["", f"{unreadable} reviews in this scope could not be read; these numbers may leave them out "
+                      "or use an older copy (`revpoll report` lists them)."]
+    if scored_from:
+        lines += ["", f"Scoring reviews completed since {scored_from}."]
+    return "\n".join(lines) + "\n"
+
+
+def render_json(result: Comparison, unreadable: int, scored_from: str | None) -> str:
+    document = {
+        "lineups": [asdict(p) for p in result.pairs],
+        "skipped_lineups": result.skipped_lineups,
+        "unreadable_reviews": unreadable,
+        "scored_from": scored_from,
+    }
+    return json.dumps(document, indent=2) + "\n"
+
+
+def render_details(result: Comparison) -> str:
+    """Local only: the serious findings only one member raised, with their text."""
+    if not result.serious:
+        return "No fixed critical or high findings were raised by only one model.\n"
+    lines = []
+    for s in result.serious:
+        lines.append(f"{' + '.join(s.lineup)}  only {s.model}  {s.impact}  {s.project}  "
+                     f"{(s.commit or '-')[:7]}  {s.review_uuid[:8]}  {s.location or '-'}")
+        lines.append(f"    {' '.join(s.problem.split())}")
+    return "\n".join(lines) + "\n"
