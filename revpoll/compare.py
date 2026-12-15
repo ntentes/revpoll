@@ -3,6 +3,7 @@ how serious its valid findings were, and whether each caught the other's serious
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from dataclasses import asdict, dataclass, field, replace
@@ -276,3 +277,205 @@ def render_details(result: Comparison) -> str:
                      f"{(s.commit or '-')[:7]}  {s.review_uuid[:8]}  {s.location or '-'}")
         lines.append(f"    {' '.join(s.problem.split())}")
     return "\n".join(lines) + "\n"
+
+
+class NotesError(ValueError):
+    """The notes file is not in the expected shape; the message says where."""
+
+
+def load_notes(text: str) -> dict:
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise NotesError(f"not JSON ({exc.msg})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("written"), str) \
+            or not isinstance(data.get("lineups"), list):
+        raise NotesError('must be an object with "written" (a date) and "lineups" (a list)')
+    try:
+        # A lone surrogate from a JSON escape cannot be written to the page: refuse it up front.
+        json.dumps(data, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        raise NotesError("contains text that is not valid Unicode") from None
+    lineups = {}
+    for entry in data["lineups"]:
+        models = entry.get("models") if isinstance(entry, dict) else None
+        if not (isinstance(models, list) and len(models) == 2 and all(isinstance(m, str) for m in models)):
+            raise NotesError('each line-up needs "models": the two model labels')
+        key = " and ".join(models)
+        if not isinstance(entry.get("counts"), dict) or not isinstance(entry.get("items"), list):
+            raise NotesError(f'line-up {key!r} needs "counts" (an object) and "items" (a list)')
+        counts = {}
+        for model, by_impact in entry["counts"].items():
+            if model not in models:
+                raise NotesError(f'line-up {key!r}: counts name {model!r}, which is not one of the two models')
+            if not isinstance(by_impact, dict) or not all(
+                    k in HIGH_PLUS and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+                    for k, v in by_impact.items()):
+                raise NotesError(f'line-up {key!r}: counts for {model!r} must map critical/high to whole numbers')
+            counts[model] = dict(by_impact)
+        for item in entry["items"]:
+            if not isinstance(item, dict) or not all(isinstance(item.get(k), str) for k in ("model", "impact", "text")):
+                raise NotesError(f'line-up {key!r}: each item needs "model", "impact" and "text"')
+            if item["model"] not in models or item["impact"] not in HIGH_PLUS:
+                raise NotesError(f'line-up {key!r}: an item\'s "model" must be one of the two and its "impact" '
+                                 'critical or high')
+        pair_key = tuple(sorted(models))
+        if pair_key in lineups:
+            raise NotesError(f"line-up {key!r} appears more than once")
+        lineups[pair_key] = {"counts": counts, "items": entry["items"]}
+    return {"written": data["written"], "lineups": lineups}
+
+
+def serious_counts(result: Comparison, lineup: tuple[str, ...]) -> dict[str, dict[str, int]]:
+    counts: dict[str, dict[str, int]] = {}
+    for s in result.serious:
+        if s.lineup == lineup:
+            counts.setdefault(s.model, {}).setdefault(s.impact, 0)
+            counts[s.model][s.impact] += 1
+    return counts
+
+
+def _counts_match(written: dict, now: dict, members: list[str]) -> bool:
+    return all(written.get(m, {}).get(k, 0) == now.get(m, {}).get(k, 0) for m in members for k in HIGH_PLUS)
+
+
+def notes_problems(result: Comparison, notes: dict | None) -> list[str]:
+    if not notes:
+        return []
+    shown = {p.lineup for p in result.pairs}
+    return [f"the notes are for {k[0]!r} and {k[1]!r}, a line-up not on the page" for k in notes["lineups"]
+            if k not in shown]
+
+
+CSS = """
+body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:60rem;margin:2rem auto;padding:0 1rem;
+color:#191919;line-height:1.45}
+h1{margin-bottom:.2rem}h2{margin-top:2.2rem;border-bottom:1px solid #e6e6e6;padding-bottom:.3rem}
+table{border-collapse:collapse;width:100%;margin:.8rem 0 .3rem}th,td{padding:.35rem .5rem;text-align:right;
+border-bottom:1px solid #e6e6e6;vertical-align:bottom}th:first-child,td:first-child{text-align:left}
+th{font-weight:600}.note{color:#666;font-size:.9rem}.warn{background:#fff4e5;border-left:4px solid #f2a600;
+padding:.5rem .8rem}.bar{display:inline-block;height:.8rem;background:#257de0;border-radius:0 4px 4px 0;
+vertical-align:middle}.b2{background:#f47230}.cell{display:flex;gap:.5rem;align-items:center;justify-content:flex-end}
+"""
+
+
+def _e(text) -> str:
+    return html.escape(str(text), quote=True)
+
+
+def _table(header: list[str], rows: list[list[str]]) -> str:
+    head = "".join(f"<th>{h}</th>" for h in header)
+    body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row) + "</tr>" for row in rows)
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
+def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
+    r = pair.reviews
+    out = [f"<h2>{_e(' + '.join(pair.lineup))}</h2>",
+           f"<p>{r} review{'s' if r != 1 else ''} by both, {_e(pair.first[:10])} to {_e(pair.last[:10])}."
+           + (f" {pair.unjudged} findings are not judged yet and are left out." if pair.unjudged else "") + "</p>"]
+
+    out.append("<h3>Invalid findings</h3>")
+    rows = []
+    for m in pair.members:
+        a, o = m.all, m.alone
+        rows.append([_e(m.label), _num(per100(a.invalid_by_reason["stale"], r)),
+                     _num(per100(a.invalid_by_reason["intentional"], r)),
+                     _num(per100(a.invalid_by_reason["wrong"], r)), _num(per100(a.invalid, r)),
+                     _pct(share(a.invalid_labelled_high_plus, a.invalid)),
+                     _num(per100(o.invalid_by_reason["wrong"], r)), _num(per100(o.invalid, r)),
+                     _pct(share(o.invalid, o.judged))])
+    out.append(_table(["Per 100 reviews", "Stale", "Intentional", "Wrong", "Total", "% labelled high or critical",
+                       "Wrong, on its own", "Total, on its own", "% of its own judged findings"], rows))
+    out.append('<p class="note">Stale: already fixed, or about code that has changed. Intentional: a deliberate '
+               "choice or a settled decision. Wrong: the reviewer misread the code or was mistaken, the kind that "
+               "costs most to disprove.</p>")
+
+    out.append("<h3>Valid findings</h3>")
+    rows = []
+    for m in pair.members:
+        a, o = m.all, m.alone
+        o_valid = o.fix + o.decline
+        ov = o.valid_by_impact
+        rows.append([_e(m.label), _num(per100(a.fix + a.decline, r)), _num(per100(o_valid, r)),
+                     _num(per100(_high_plus(ov) + ov["medium"], r)), _num(per100(_high_plus(ov), r)),
+                     _pct(share(_high_plus(ov), o_valid)), _pct(share(ov["medium"], o_valid)),
+                     _pct(share(ov["low"], o_valid)), _pct(share(o.fix, o_valid))])
+    out.append(_table(["Per 100 reviews", "Valid", "Valid on its own", "…medium or higher", "…high or critical",
+                       "Own: % high or critical", "Own: % medium", "Own: % low", "Own: % fixed"], rows))
+
+    out.append("<h3>Did each model catch what the other found?</h3>")
+    out.append("<p>For each model's valid findings, how many the other model also raised. Critical and high count "
+               "fixed findings only; any declined or judged invalid are left out. Medium and low count fixed or "
+               "declined findings.</p><ul>")
+    for m, other in ((pair.members[0], pair.members[1]), (pair.members[1], pair.members[0])):
+        n, also = _serious_coverage(m)
+        out.append(f"<li>Of {_e(m.label)}'s {n} critical or high findings, {_e(other.label)} also raised "
+                   f"<strong>{also}</strong> ({_pct(share(also, n))}).</li>")
+    out.append("</ul>")
+    rows = []
+    for impact in IMPACT_ORDER:
+        row = [impact.capitalize() + (" (fixed)" if impact in HIGH_PLUS else "")]
+        for index, m in enumerate(pair.members):
+            c = next(c for c in m.coverage if c.impact == impact)
+            rate = share(c.also, c.n)
+            width = 0 if rate is None else round(rate * 100)
+            css = "bar" + (" b2" if index else "")
+            row.append(f'<span class="cell">{c.also} of {c.n}<span class="{css}" style="width:{width * 1.2:.0f}px">'
+                       "</span></span>")
+        rows.append(row)
+    header = ["Impact"] + [f"{_e(m.label)}'s findings, also raised by {_e(o.label)}"
+                           for m, o in ((pair.members[0], pair.members[1]), (pair.members[1], pair.members[0]))]
+    out.append(_table(header, rows))
+
+    entry = (notes or {}).get("lineups", {}).get(pair.lineup)
+    if entry:
+        out.append("<h3>The serious findings only one model raised</h3>")
+        line = f"Written by hand as of {_e(notes['written'])}."
+        now = serious_counts(result, pair.lineup)
+        if not _counts_match(entry["counts"], now, list(pair.lineup)):
+            line += (" The counts have changed since then, so this list may be out of date.")
+        out.append(f'<p class="note">{line}</p><ul>')
+        for item in entry["items"]:
+            out.append(f"<li><strong>{_e(item['impact'].capitalize())}</strong>, only {_e(item['model'])}: "
+                       f"{_e(item['text'])}</li>")
+        out.append("</ul>")
+    return out
+
+
+def render_html(result: Comparison, unreadable: int, scored_from: str | None, snapshot_at: str,
+                notes: dict | None = None) -> str:
+    parts = [
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<title>Two reviewers on the same commits</title>", f"<style>{CSS}</style></head><body>",
+        "<h1>Two reviewers on the same commits</h1>",
+        f'<p class="note">Snapshot {_e(snapshot_at)}' + (f"; scoring reviews completed since {_e(scored_from)}"
+                                                          if scored_from else "") + ".</p>",
+        "<p>Each finding a reviewer raises is judged: <strong>fixed</strong>, <strong>declined</strong> (real, but "
+        "not worth changing) or <strong>invalid</strong> (wrong). Fixed and declined findings are "
+        "<em>valid</em>. Each model below is compared only on reviews where both models reviewed the same "
+        "change, so they saw the same code. Rates are per 100 of those reviews; <em>on its own</em> means "
+        "findings the other model did not also raise.</p>",
+    ]
+    if unreadable:
+        parts.append(f'<p class="warn">{unreadable} reviews in this scope could not be read; these numbers '
+                     "may leave them out or use an older copy of them.</p>")
+    if not result.pairs:
+        parts.append("<p>No two-model line-ups in these reviews.</p>")
+    for pair in result.pairs:
+        parts += _pair_html(pair, result, notes)
+    keyword = sum(p.invalid_reason_from_keywords for p in result.pairs)
+    parts += [
+        "<h2>How to read this</h2><ul>",
+        "<li><strong>Small samples.</strong> A handful of findings can move a rate noticeably.</li>",
+        "<li><strong>Not blind.</strong> Verdicts were recorded during normal triage, knowing which model "
+        "raised each finding.</li>",
+        f"<li><strong>Why invalid.</strong> {keyword} invalid verdicts had no recorded reason type and were "
+        "grouped by the words of their reason.</li>" if keyword else "",
+        "</ul>",
+        '<p class="note">Only counts, and any hand-written notes above, appear here. No review text, code or '
+        "file names are included.</p>",
+        "</body></html>",
+    ]
+    return "\n".join(p for p in parts if p) + "\n"

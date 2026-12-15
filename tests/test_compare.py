@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from revpoll.cli import main
-from revpoll.compare import REASONS, build, reason_group, select
+from revpoll.compare import REASONS, NotesError, build, load_notes, reason_group, render_html, select
 from revpoll.ledger import Ledger
 from revpoll.report import build as report_build
 from revpoll.settings import DEFAULT_REASON_GROUPS, Settings
@@ -128,10 +128,6 @@ class SelectTests(unittest.TestCase):
         self.assertEqual(select(result, [("a", "b")]).pairs, [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CompareCliTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -202,3 +198,72 @@ class CompareCliTests(unittest.TestCase):
         self.assertIn("--details", err)
         code, out, err = self.run_cli(["compare", "--details"])
         self.assertEqual(code, 0, err)
+
+    def test_html_written(self):
+        target = self.dir / "page.html"
+        code, out, err = self.run_cli(["compare", "--html", str(target)])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Valid findings", target.read_text())
+        code, out, err = self.run_cli(["compare", "--notes", str(target)])
+        self.assertEqual(code, 1)
+        bad = self.dir / "notes.json"
+        bad.write_bytes(b"\xff\xfe{")
+        code, out, err = self.run_cli(["compare", "--html", str(target), "--notes", str(bad)])
+        self.assertEqual(code, 1)
+        self.assertIn("notes file", err)
+
+
+def notes_for(counts, text="<b>XSS</b> in a table"):
+    return load_notes(json.dumps({"written": "2026-12-15", "lineups": [{"models": [SOL, SONNET],
+        "counts": counts, "items": [{"model": SONNET, "impact": "high", "text": text}]}]}))
+
+
+class HtmlTests(unittest.TestCase):
+    def page(self, notes=None, unreadable=0):
+        vs = {k: dataclasses.replace(v, reason="SECRET-REASON-TEXT") for k, v in verdicts({7: ("fix", "high")}).items()}
+        return render_html(build(ALL, vs), unreadable, "2020-01-01T00:00:00Z",
+                           snapshot_at="2026-12-15T12:00:00Z", notes=notes)
+
+    def test_sections_and_no_finding_text(self):
+        page = self.page()
+        for heading in ("Invalid findings", "Valid findings", "Did each model catch what the other found?"):
+            self.assertIn(heading, page)
+        self.assertIn("4 reviews", page)
+        for f in R205.findings:
+            self.assertNotIn(f.problem[:40], page)
+            if f.location:
+                self.assertNotIn(f.location, page)
+        self.assertNotIn(R205.uuid, page)
+        self.assertNotIn("SECRET-REASON-TEXT", page)
+        self.assertNotIn("<script", page)
+
+    def test_notes_are_escaped_and_warn_only_when_counts_changed(self):
+        current = notes_for({SONNET: {"high": 1}})
+        page = self.page(current)
+        self.assertIn("&lt;b&gt;XSS&lt;/b&gt;", page)
+        self.assertIn("Written by hand as of 2026-12-15", page)
+        self.assertNotIn("may be out of date", page)
+        self.assertIn("may be out of date", self.page(notes_for({SONNET: {"high": 2}})))
+
+    def test_unreadable_warning(self):
+        self.assertIn("could not be read", self.page(unreadable=2))
+        self.assertNotIn("could not be read", self.page())
+
+    def test_bad_notes(self):
+        for bad in ("[]", '{"written": "x"}', '{"written": "x", "lineups": {}}',
+                    '{"written": "x", "lineups": [{"models": ["a"], "counts": {}, "items": []}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": [{}]}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": '
+                    '[{"model": "c", "impact": "high", "text": "t"}]}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": []},'
+                    ' {"models": ["b", "a"], "counts": {}, "items": []}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {"a": {"high": -1}}, "items": []}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {"c": {"high": 1}}, "items": []}]}',
+                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": '
+                    '[{"model": "a", "impact": "high", "text": "\\ud800"}]}]}'):
+            with self.assertRaises(NotesError, msg=bad):
+                load_notes(bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
