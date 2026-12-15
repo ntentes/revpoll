@@ -64,7 +64,7 @@ in the project's scoreboard:
     dir=$(CDPATH= cd -- "$HOME" && CDPATH= cd -- "${ROBOREV_DATA_DIR:-.roborev}" && pwd -P) || exit 1
     [ -n "${ROBOREV_DATA_DIR:-}" ] && export ROBOREV_DATA_DIR="$dir"   # absolute from here on
     g="env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git"   # inherited GIT_* variables must not point git at the user's repository
-    scratch=$(cd "$(mktemp -d)" && pwd -P) && echo "scratch: $scratch" && cd "$scratch" && $g init -q && echo "x = 1" > a.py \
+    scratch=$(CDPATH= cd -- "$(mktemp -d)" && pwd -P) && echo "scratch: $scratch" && cd "$scratch" && $g init -q && echo "x = 1" > a.py \
       && $g add a.py && $g commit -qm "probe" \
       && [ "$($g rev-parse --show-toplevel)" = "$(cd "$scratch" && pwd -P)" ] \
       && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY roborev review HEAD --panel none --agent <agent> --model <model> [--reasoning <level>] --wait
@@ -147,7 +147,10 @@ project), then find `<id>` and show the job:
     roborev job show --job <id>
 
 `roborev job list --repo` takes the repository path, while `revpoll compare
---repo` (below) takes roborev's project name as `revpoll report` shows it. The
+--repo` (below) takes roborev's project name. `revpoll report` does not show
+project names: get it from `revpoll pending --all` (it prints each review's
+project) or from roborev's job output; it is usually the repository's directory
+name. The
 job to show is the panel's merged (parent) job, not a member job.
 
 Both members must have completed (a failed member means the setup failed, even

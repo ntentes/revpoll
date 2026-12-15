@@ -39,7 +39,9 @@ and tell the user how many remain; the page reports them as unjudged.
 ## 3. Check how invalid findings were grouped
 
 The "had no why" count appears after each line-up's block in plain
-`revpoll compare` output (and in JSON as `invalid_reason_from_keywords`). If
+`revpoll compare` output (and in JSON as `invalid_reason_from_keywords`). The
+line is omitted when every invalid verdict has a recorded why: no line means
+zero. If
 that is a large share, read a few of those reasons. `revpoll findings` does not show verdict
 reasons, so use a read-only query of the ledger (run any revpoll command first
 if it reports a missing `why` column):
