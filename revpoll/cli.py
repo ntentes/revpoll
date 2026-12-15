@@ -26,12 +26,15 @@ Record a verdict for each finding of a review. Reads a JSON array on stdin:
 
   revpoll record 205 <<'EOF'
   [{{"finding": 1, "verdict": "fix", "impact": "high", "reason": "one line"}},
-   {{"finding": 2, "verdict": "invalid", "reason": "one line"}}]
+   {{"finding": 2, "verdict": "invalid", "why": "stale", "reason": "one line"}}]
   EOF
 
 Verdicts: fix (the code changed), decline (true, not worth fixing now),
 invalid (wrong, stale or intentional), ask (keeps the review open).
 Impact is required for fix and decline, and not allowed for invalid or ask.
+For invalid, also give "why": wrong (the reviewer misread or was mistaken),
+stale (already fixed, or about code that has changed) or intentional (a
+deliberate choice or a settled decision).
 
 {IMPACT_HELP}
 

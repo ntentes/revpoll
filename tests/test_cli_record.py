@@ -270,5 +270,19 @@ class PendingTests(CliCase):
         self.assertNotIn("revpoll record 205", out)
 
 
+class RecordWhyTests(CliCase):
+    def test_why_is_stored(self):
+        text = json.loads(ALL_SEVEN)
+        text[3]["why"] = "intentional"
+        code, out, err = self.run_cli(["record", "205"], stdin=json.dumps(text))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.led.latest_verdicts(R205.uuid)[(R205.uuid, 4)].why, "intentional")
+        self.assertIsNone(self.led.latest_verdicts(R205.uuid)[(R205.uuid, 1)].why)
+
+    def test_record_help_mentions_why(self):
+        code, out, err = self.run_cli(["record", "--help"])
+        self.assertIn('"why"', out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

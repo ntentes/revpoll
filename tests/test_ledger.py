@@ -68,6 +68,30 @@ class LedgerTests(LedgerCase):
         self.addCleanup(fresh.close)
         self.assertEqual(len(fresh.latest_verdicts(R205.uuid)), 4)
 
+    def test_why_round_trips_and_defaults_to_none(self):
+        self.led.upsert_review(R205)
+        with_why = dataclasses.replace(V(R205, 4, "invalid", None, "fixed later"), why="stale")
+        without = V(R205, 5, "decline", "low", "later")
+        self.led.add_verdicts([with_why, without], {})
+        latest = self.led.latest_verdicts(R205.uuid)
+        self.assertEqual(latest[(R205.uuid, 4)].why, "stale")
+        self.assertIsNone(latest[(R205.uuid, 5)].why)
+
+    def test_a_ledger_without_the_why_column_is_migrated_and_keeps_its_verdicts(self):
+        self.led.upsert_review(R205)
+        self.led.add_verdicts([V(R205, 4, "invalid", None, "by design")], {})
+        self.led.close()
+        db = sqlite3.connect(self.path)
+        db.execute("ALTER TABLE verdicts DROP COLUMN why")  # as an older revpoll left it
+        db.commit()
+        db.close()
+        reopened = Ledger(self.path, now=early)
+        self.addCleanup(reopened.close)
+        latest = reopened.latest_verdicts(R205.uuid)
+        self.assertEqual((latest[(R205.uuid, 4)].reason, latest[(R205.uuid, 4)].why), ("by design", None))
+        cols = {row[1] for row in sqlite3.connect(self.path).execute("PRAGMA table_info(verdicts)")}
+        self.assertIn("why", cols)
+
 
 class JobFactsTests(LedgerCase):
     """roborev's export omits the review type of a single-reviewer review; the job lookup has it."""

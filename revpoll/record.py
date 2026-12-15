@@ -9,6 +9,7 @@ VERDICTS = ("fix", "decline", "invalid", "ask")
 FINAL = ("fix", "decline", "invalid")
 IMPACTS = ("critical", "high", "medium", "low")
 NEEDS_IMPACT = ("fix", "decline")
+WHYS = ("wrong", "stale", "intentional")
 
 IMPACT_HELP = """\
 Impact: what would have happened if this had shipped unnoticed?
@@ -30,6 +31,7 @@ class Entry:
     verdict: str
     impact: str | None
     reason: str
+    why: str | None = None
 
 
 def _finding_number(value) -> int | None:
@@ -95,12 +97,18 @@ def parse_entries(text: str, finding_count: int) -> list[Entry]:
         elif verdict is not None and verdict not in NEEDS_IMPACT and impact is not None:
             problems.append(f"{label}: impact is not allowed for {verdict}")
 
+        why = _word(item.get("why"))
+        if why is not None and why not in WHYS:
+            problems.append(f"{label}: why must be one of {', '.join(WHYS)}")
+        elif why is not None and verdict is not None and verdict != "invalid":
+            problems.append(f"{label}: why is only for invalid")
+
         reason = " ".join(str(item.get("reason") or "").split())
         if not reason:
             problems.append(f"{label}: reason is required")
 
         if verdict is not None:
-            entries.append(Entry(finding=number, verdict=verdict, impact=impact, reason=reason))
+            entries.append(Entry(finding=number, verdict=verdict, impact=impact, reason=reason, why=why))
 
     if problems:
         raise RecordError(problems)

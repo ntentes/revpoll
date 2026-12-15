@@ -230,6 +230,7 @@ def _block_text(job_id: int, result: CheckResult) -> str:
         "Verdicts: fix (the code changed), decline (true, not worth fixing now), invalid (wrong, stale "
         'or intentional). "ask" keeps the review open.',
         "Impact is for fix and decline only; omit it for invalid.",
+        'For invalid, also give "why": wrong, stale or intentional.',
         IMPACT_HELP,
         f"Rate impact yourself; do not copy the reviewer's severity. `revpoll findings {job_id}` lists "
         "the numbered findings.",

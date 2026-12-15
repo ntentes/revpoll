@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS verdicts (
     impact TEXT,
     reason TEXT NOT NULL,
     recorded_at TEXT NOT NULL,
-    snapshot TEXT
+    snapshot TEXT,
+    why TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_verdicts_finding ON verdicts(review_uuid, finding);
 CREATE TABLE IF NOT EXISTS unread (
@@ -67,7 +68,7 @@ EARLIER = "earlier install"
 def utc_now() -> str:
     return datetime.now(timezone.utc).strftime(TIME_FORMAT)
 
-VERDICT_COLUMNS = "review_uuid, job_id, finding, fingerprint, verdict, impact, reason, recorded_at"
+VERDICT_COLUMNS = "review_uuid, job_id, finding, fingerprint, verdict, impact, reason, recorded_at, why"
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,7 @@ class Verdict:
     impact: str | None
     reason: str
     recorded_at: str
+    why: str | None = None
 
 
 def default_ledger_path() -> pathlib.Path:
@@ -123,12 +125,23 @@ class Ledger:
         # Other sessions may be writing: wait for them rather than fail.
         return sqlite3.connect(self.path, timeout=self._busy_timeout, check_same_thread=False)
 
+    def _add_missing_columns(self) -> None:
+        """Columns added since the ledger was created. Nullable, so older versions keep working."""
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(verdicts)")}
+        if "why" not in columns:
+            try:
+                self._db.execute("ALTER TABLE verdicts ADD COLUMN why TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):  # another session added it first
+                    raise
+
     def _initialise(self, wait: float) -> None:
         # Creating the tables can collide with another session doing the same. Wait and try again.
         deadline = time.monotonic() + wait
         while True:
             try:
                 self._db.executescript(SCHEMA)
+                self._add_missing_columns()
                 origin = self._start_scoring()
                 self._db.commit()
                 self.start_origin = origin
@@ -303,10 +316,10 @@ class Ledger:
 
     def add_verdicts(self, verdicts: list[Verdict], snapshots: dict[int, str]) -> None:
         self._write(
-            f"INSERT INTO verdicts ({VERDICT_COLUMNS}, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO verdicts ({VERDICT_COLUMNS}, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (v.review_uuid, v.job_id, v.finding, v.fingerprint, v.verdict, v.impact, v.reason,
-                 v.recorded_at, snapshots.get(v.finding))
+                 v.recorded_at, v.why, snapshots.get(v.finding))
                 for v in verdicts
             ],
         )

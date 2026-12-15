@@ -52,6 +52,25 @@ class ParseEntriesTests(unittest.TestCase):
             with self.assertRaises(RecordError, msg=bad):
                 parse_entries(bad, 7)
 
+    def test_why_is_accepted_on_invalid_and_normalised(self):
+        e = parse_entries('[{"finding":4,"verdict":"invalid","why":" Stale ","reason":"fixed in abc"}]', 7)[0]
+        self.assertEqual((e.verdict, e.why), ("invalid", "stale"))
+        e = parse_entries('[{"finding":4,"verdict":"invalid","reason":"x"}]', 7)[0]
+        self.assertIsNone(e.why)
+
+    def test_why_is_rejected_off_invalid_and_outside_its_values(self):
+        with self.assertRaises(RecordError) as cm:
+            parse_entries(
+                '[{"finding":1,"verdict":"fix","impact":"high","why":"wrong","reason":"x"},'
+                ' {"finding":2,"verdict":"invalid","why":"nonsense","reason":"x"},'
+                ' {"finding":3,"verdict":"ask","why":"stale","reason":"x"}]',
+                7,
+            )
+        text = "\n".join(cm.exception.problems)
+        self.assertIn("finding 1: why is only for invalid", text)
+        self.assertIn("finding 2: why must be one of wrong, stale, intentional", text)
+        self.assertIn("finding 3: why is only for invalid", text)
+
 
 if __name__ == "__main__":
     unittest.main()

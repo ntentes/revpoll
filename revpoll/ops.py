@@ -300,6 +300,7 @@ def record(target: int | str, text: str, ledger: Ledger, roborev: Roborev,
             impact=e.impact,
             reason=e.reason,
             recorded_at=recorded_at,
+            why=e.why,
         )
         for e in entries
     ]
