@@ -7,6 +7,16 @@ import os
 import pathlib
 from dataclasses import dataclass, field
 
+# How invalid verdicts recorded without "why" are grouped, by words in their reason.
+DEFAULT_REASON_GROUPS: dict[str, list[str]] = {
+    "stale": ["stale", "already fixed"],
+    "intentional": ["intentional", "by design"],
+}
+
+
+def _default_groups() -> dict[str, list[str]]:
+    return {k: list(v) for k, v in DEFAULT_REASON_GROUPS.items()}
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -14,6 +24,7 @@ class Settings:
     min_samples: int = 20
     # chosen name -> spellings; a spelling is a string (any harness) or {"harness", "model"}
     model_aliases: dict[str, list] = field(default_factory=dict)
+    invalid_reason_groups: dict[str, list[str]] = field(default_factory=_default_groups)
 
 
 def settings_path() -> pathlib.Path:
@@ -80,6 +91,28 @@ def _clean_aliases(raw, problems: list[str]) -> dict[str, list]:
     return cleaned
 
 
+def _clean_reason_groups(raw, problems: list[str]) -> dict[str, list[str]]:
+    """Each group given replaces its default; malformed groups fall back to the default."""
+    groups = _default_groups()
+    if raw is None:
+        return groups
+    if not isinstance(raw, dict):
+        problems.append("invalid_reason_groups must be an object; using the defaults")
+        return groups
+    for name, terms in raw.items():
+        if name not in groups:
+            problems.append(f"invalid_reason_groups[{name!r}]: only 'stale' and 'intentional' can be set; ignored")
+            continue
+        if not isinstance(terms, list):
+            problems.append(f"invalid_reason_groups[{name!r}] must be a list of words; using the default")
+            continue
+        kept = [t.strip() for t in terms if isinstance(t, str) and t.strip()]
+        if len(kept) != len(terms):
+            problems.append(f"invalid_reason_groups[{name!r}] has entries that are not words; ignored them")
+        groups[name] = kept
+    return groups
+
+
 def load_settings_from(text: str | None) -> tuple[Settings, str | None]:
     """Settings from the file's text (None when the file is absent), and a warning if any."""
     if text is None:
@@ -101,9 +134,11 @@ def load_settings_from(text: str | None) -> tuple[Settings, str | None]:
         problems.append("min_samples must be a whole number; using 20")
         min_samples = 20
     aliases = _clean_aliases(data.get("model_aliases", {}), problems)
+    reason_groups = _clean_reason_groups(data.get("invalid_reason_groups"), problems)
 
     warning = ("settings: " + "; ".join(problems)) if problems else None
-    return Settings(enforce=enforce, min_samples=min_samples, model_aliases=aliases), warning
+    return Settings(enforce=enforce, min_samples=min_samples, model_aliases=aliases,
+                    invalid_reason_groups=reason_groups), warning
 
 
 def load_settings() -> tuple[Settings, str | None]:
