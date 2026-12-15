@@ -21,7 +21,10 @@ with `revpoll report`.
 2. A new `revpoll compare` command and `revpoll/compare.py` module.
 3. A new `invalid_reason_groups` setting for verdicts recorded without `why`.
 4. A skill, `skills/revpoll-compare-report/SKILL.md`.
-5. Tests, README sections.
+5. A second skill, `skills/roborev-dual-review/SKILL.md`, that helps an agent
+   configure a two-reviewer roborev panel.
+6. Tests, and a README update that presents the two-reviewer comparison as
+   revpoll's main use, near the top.
 
 No change to how reviews are synced or how `report` counts.
 
@@ -46,8 +49,13 @@ No change to how reviews are synced or how `report` counts.
 ## 2. `revpoll compare`
 
 ```
-revpoll compare [--since D] [--until D] [--repo NAME] [--json | --html FILE [--notes FILE]] [--details]
+revpoll compare [--since D] [--until D] [--repo NAME] [--lineup "A + B"]...
+                [--json | --html FILE [--notes FILE]] [--details]
 ```
+
+`--lineup` (repeatable) keeps only the named two-model line-ups, written as the
+two labels joined by " + " in either order; an unknown line-up is a usage error
+that lists the ones available.
 
 Same reviews as `report` (`ops.scored_reviews`, same `--since/--until/--repo`),
 grouped by line-up with `report.labels_for` and the model aliases. Only
@@ -57,8 +65,9 @@ output says how many line-ups were skipped). A finding's verdict is the one
 
 Per line-up: `lineup` (the two labels, sorted), `reviews`, `first`/`last`
 (earliest and latest `completed_at`), `unjudged` (findings without a final
-verdict), `unattributed` (findings with no `raised_by`; left out of every count,
-as in `report`).
+verdict, including unattributed ones, as in `report`), `unattributed` (findings
+with no `raised_by`; left out of every member and coverage count, as in
+`report`).
 
 Per member, two scopes — `all` (every finding the member raised) and `alone`
 (findings only that member raised):
@@ -84,11 +93,15 @@ shares of judged or valid findings).
 
 - Text (default): per line-up, a compact block with the counts above and the
   key rates.
-- `--json`: `{"lineups": [...], "skipped_lineups": N, "scored_from": ...}`.
-  Counts only; never finding text, locations or verdict reasons.
+- `--json`: `{"lineups": [...], "skipped_lineups": N, "unreadable_reviews": N,
+  "scored_from": ...}`. Counts only; never finding text, locations or verdict
+  reasons. `unreadable_reviews` comes from the existing unread-review handling
+  (`ops.unread_notes`); text and HTML show a warning when it is not zero,
+  without review ids or parser messages.
 - `--html FILE`: one self-contained HTML file (inline CSS, no scripts, no
   external requests). Sections: intro (snapshot time, what fixed / declined /
-  invalid / valid mean, per line-up commits, dates, unjudged count), invalid
+  invalid / valid mean, per line-up reviews, dates, unjudged count, unreadable
+  reviews warning), invalid
   findings per 100 reviews by reason, valid findings per 100 reviews with
   impact mix and % fixed, coverage by impact with simple CSS bars, optional
   notes, and "how to read this" (small samples; verdicts not blind; how many
@@ -137,9 +150,12 @@ phrasing adds terms (for example `"intentional": ["intentional", "by design",
 `description`) so Claude Code and other agents that read SKILL.md can load it.
 Steps:
 
-1. `revpoll pending`, and judge what is open, so the numbers are complete.
+1. `revpoll pending --all` (open reviews count too), and judge what is
+   outstanding, so the numbers are complete; leave genuinely undecided ones and
+   say so.
 2. `revpoll compare` to see which two-model line-ups exist; agree with the user
-   which to publish and the date range.
+   which line-ups, repository and dates to publish, and pass the same
+   `--lineup`, `--repo`, `--since` and `--until` to every later command.
 3. Spot-check the reason grouping: if `invalid_reason_from_keywords` is high,
    read a sample of reasons (locally) and suggest `invalid_reason_groups`
    terms.
@@ -153,9 +169,48 @@ Steps:
    appPrimaryDoc = "report.html")`), restricted to named users first, viewers
    added only when the user names them.
 
-README: a "Comparing two reviewers" section for the command and a "Skills"
-section on installing the skill (symlink into `~/.claude/skills/`, or the
-agent's equivalent).
+## 5. The dual-review skill
+
+`skills/roborev-dual-review/SKILL.md`. revpoll itself still never configures
+roborev: the skill is instructions for the user's agent, using roborev's own
+commands. `roborev config set` cannot change panels or subagents, so the skill
+edits `~/.roborev/config.toml` (or `$ROBOREV_DATA_DIR/config.toml`) directly.
+Steps:
+
+1. Look first: `roborev config list --global --show-origin`, the existing
+   `[review.subagents.*]` and `[review.panels.*]` blocks, `roborev doctor`.
+   Back up the config to `backups/config.toml.pre-dual-<date>`.
+2. Agree the two reviewers with the user, preferring different model families.
+   Use only agents and harnesses that are installed and allowed by the user's
+   organisation; never install a new tool without asking.
+3. Try each one alone: `roborev review HEAD --panel none --agent <a> --model <m>
+   [--reasoning <r>] --wait`. Drop a model that fails rather than add it.
+4. Edit the config: one `[review.subagents.<name>]` block per reviewer (agent,
+   model, provider, reasoning, review_type `default`, `non_voting = false`),
+   a `[review.panels.<name>]` block with both as `members`, and
+   `review.default_panel` / `review.hook_review_panel` set to it. Ask about
+   `allow_failure`, explaining that a failed member puts that commit in a
+   one-model line-up in revpoll.
+5. Check: `roborev config validate --global`, `roborev doctor`; restart the
+   daemon (`roborev daemon restart`) if it does not pick up the change.
+6. Prove it: one real `roborev review HEAD --wait`; `roborev job show` lists two
+   reviewers; `revpoll models` shows both after the review is synced.
+7. Tell the user how to roll back: copy the backup over the config, restart the
+   daemon.
+
+Checked by having a fresh agent follow it against a copy of a real config in a
+temporary `ROBOREV_DATA_DIR`, up to the probe step.
+
+## 6. README
+
+- Near the top, after the opening paragraphs: revpoll's main use is running two
+  reviewers on every commit and finding out which one is worth keeping; point
+  to the dual-review skill to set that up and to `revpoll compare` (and its
+  skill) to read the result.
+- A "Comparing two reviewers" section for the command, `why` in the Verdicts
+  section and the record example, `invalid_reason_groups` in Settings.
+- A "Skills" section: what each skill does and how to install it (symlink the
+  folder into `~/.claude/skills/`, or the agent's equivalent).
 
 ## Testing
 
@@ -177,3 +232,8 @@ panel sample) and synthetic verdicts:
   location or verdict reason appears; notes warning when counts differ, absent
   when they match; text is escaped.
 - `--details` cannot be combined with `--json`/`--html`.
+- `--lineup` keeps only the named pair (in either order); an unknown pair is a
+  usage error; a second pair in the same repository and dates is excluded.
+- Unattributed findings without a verdict count in `unjudged`, matching
+  `report`.
+- `unreadable_reviews` is reported and the HTML warns without ids.
