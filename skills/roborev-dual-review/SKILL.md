@@ -10,22 +10,35 @@ roborev's own commands. `roborev config set` cannot change panels, so the
 panel is edited in roborev's config file: `~/.roborev/config.toml`, or
 `$ROBOREV_DATA_DIR/config.toml` when that is set.
 
+If the user asks to undo a setup, skip to step 7.
+
 ## 1. Look first
 
 The commands in this skill are bash (they use `printf %q`); run them with
-bash. Work out roborev's data directory first, so every later command reads
-and writes the same config:
+bash. Shell state does not carry between the separate commands you run, so
+start every later command block with the next two lines (recompute `dir` and
+export `ROBOREV_DATA_DIR`), or write the value out. Work out roborev's data
+directory first, so every command reads and writes the same config:
 
     # roborev takes ROBOREV_DATA_DIR literally; revpoll runs it from home, so a relative value is relative to home
     dir=$(CDPATH= cd -- "$HOME" && CDPATH= cd -- "${ROBOREV_DATA_DIR:-.roborev}" && pwd -P) || exit 1
     [ -n "${ROBOREV_DATA_DIR:-}" ] && export ROBOREV_DATA_DIR="$dir"   # absolute from here on
+    [ -d "$dir" ] && [ -f "$dir/config.toml" ] || { echo "no roborev config in $dir"; exit 1; }
     roborev config list --global --show-origin
     roborev doctor
 
+If the data directory or config.toml does not exist, stop and tell the user
+that roborev has not been set up (`roborev init`, `roborev doctor`). In
+`roborev doctor`, look for failed or warning checks for the agents you will
+use. `roborev config list` output includes secrets (API keys, auth keys) and
+the free-text review guidelines: summarise the structure to the user and never
+repeat a secret value.
+
 Read the `[review]`, `[review.subagents.*]` and `[review.panels.*]` blocks of
 "$dir/config.toml" and tell the user what is set today. Back it up beside it,
-keeping earlier backups, and give the user the exact undo command now, with
-both paths written out, so it still works in a new shell later:
+keeping earlier backups; if the backup fails, stop: do not edit without one.
+Give the user the exact undo command now, with both paths written out, so it
+still works in a new shell later:
 
     mkdir -p "$dir/backups"
     backup="$dir/backups/config.toml.pre-dual-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -46,10 +59,11 @@ Probe in a throwaway repository with one trivial commit, so no project code
 goes to a candidate that may be rejected and no stray one-model reviews land
 in the project's scoreboard:
 
-    scratch=$(mktemp -d) && cd "$scratch" && git init -q && echo "x = 1" > a.py \
-      && git add a.py && git commit -qm "probe" \
-      && [ "$(git rev-parse --show-toplevel)" = "$(cd "$scratch" && pwd -P)" ] \
-      && roborev review HEAD --panel none --agent <agent> --model <model> [--reasoning <level>] --wait
+    g="env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git"   # an inherited GIT_DIR must not point git at the user's repository
+    scratch=$(mktemp -d) && cd "$scratch" && $g init -q && echo "x = 1" > a.py \
+      && $g add a.py && $g commit -qm "probe" \
+      && [ "$($g rev-parse --show-toplevel)" = "$(cd "$scratch" && pwd -P)" ] \
+      && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE roborev review HEAD --panel none --agent <agent> --model <model> [--reasoning <level>] --wait
 
 Keep the probe in that one chain: if any step fails, nothing is reviewed. Run
 every probe the same way, from inside "$scratch" only.
@@ -60,7 +74,14 @@ it to the panel.
 
 ## 4. Edit the config
 
-Add one block per reviewer and a panel that lists both, and point reviews at it:
+Edit the existing tables in place; do not append. If `[review]`,
+`[review.panels]` or a panel or subagent with the chosen name already exists,
+change those keys there and keep the panel's existing `synthesis_*` keys.
+Never add a second table with the same name: the TOML becomes invalid
+("invalid global config TOML"). Choose subagent names no other panel uses
+(check every `members` list), or ask before changing one that another panel
+also uses. The result should have one block per reviewer and a panel that
+lists both, with reviews pointed at it:
 
     [review]
     default_panel = 'dual'
@@ -84,7 +105,7 @@ Add one block per reviewer and a panel that lists both, and point reviews at it:
     [review.panels.dual]
     members = ['first', 'second']
 
-Keep any existing keys in those sections. Ask the user about `allow_failure`:
+Ask the user about `allow_failure`:
 with `true`, a commit still gets a review when one member fails, but revpoll
 then counts that commit in a one-model line-up, outside the comparison.
 
@@ -93,17 +114,24 @@ then counts that commit in a one-model line-up, outside the comparison.
     roborev config validate --global
     roborev doctor
 
+`config validate` checks structure only; the step 3 probes are what check
+the models.
+
 If reviews still use the old setup, `roborev daemon restart`.
 
 ## 6. Prove it
 
-    revpoll baseline   # on a fresh install this starts scoring now; it never moves an existing start
+    revpoll baseline   # only shows the start; the first revpoll command on a fresh install opens the ledger and starts scoring. Never use `baseline now`: it moves an existing start
 
 The proof is the next real review in the user's project: from now on the
 panel reviews every commit anyway, and a real review keeps synthetic data off
-the scoreboard. With the user's go-ahead, wait for the post-commit review of
-their next commit (or run `roborev review HEAD --wait` in their project), then
+the scoreboard. Check the project has roborev's post-commit hook (`roborev
+init` installs it; `roborev doctor` reports it), so future commits are
+reviewed automatically. With the user's go-ahead, wait for the post-commit
+review of their next commit (or run `roborev review HEAD --wait` in their
+project), then find `<id>` and show the job:
 
+    roborev job list --repo <project path> --limit 5
     roborev job show --job <id>
 
 Both members must have completed (a failed member means the setup failed, even
@@ -120,5 +148,14 @@ one-reviewer line-up, which can shift those rates when that line-up is small;
 
 ## 7. Tell the user how to undo it
 
-Repeat the undo command printed in step 1 (both paths and the data directory
-written out, so it restarts the right daemon from any shell).
+Simple case: repeat the undo command printed in step 1 (both paths and the
+data directory written out, so it restarts the right daemon from any shell).
+
+If that line is lost, or the config has changed since: recompute `dir` as in
+step 1 and pick the backup taken before the setup (the newest
+`config.toml.pre-dual-*` in `$dir/backups` that predates it; ask the user if
+unsure). Show `diff <backup> "$dir/config.toml"`. If other settings changed
+since, do not copy the whole file: restore only the `[review]` panel and
+subagent parts by hand. Then restart with the data directory set:
+
+    ROBOREV_DATA_DIR="$dir" roborev daemon restart
