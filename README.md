@@ -7,7 +7,7 @@ models produce findings that were actually worth acting on.
 Counting raised findings rewards noise. `revpoll` counts what survives triage.
 
 **The main use: two reviewers, one comparison.** Have roborev review every
-commit with two models at once, triage as usual, and revpoll tells you which
+commit with two models at once, triage as usual, and revpoll helps you decide which
 one is worth keeping: how often each was wrong, how much each found that
 mattered, and whether each caught the other's serious findings. The
 [`roborev-dual-review`](skills/roborev-dual-review/SKILL.md) skill sets up the
@@ -256,7 +256,9 @@ side by side:
 - **Valid findings** per 100 reviews, how serious they were, and how many were
   fixed rather than declined.
 - **Coverage**: of each model's valid findings at each impact, how many the
-  other also raised. Critical and high count fixed findings only.
+  other also raised. Critical and high count fixed findings only. Coverage at
+  each impact is in the HTML page and JSON; plain text shows the
+  critical-and-high summary.
 
 `--json` prints the counts, `--html FILE` writes a self-contained page,
 `--notes FILE` (with `--html`) adds a hand-written list of the serious
@@ -365,6 +367,7 @@ revpoll itself never configures roborev; the skills are instructions your
 agent follows with roborev's and revpoll's own commands. Install by linking
 the folder where your agent looks for skills, for Claude Code:
 
+    mkdir -p ~/.claude/skills
     ln -s "$PWD/skills/roborev-dual-review" ~/.claude/skills/
     ln -s "$PWD/skills/revpoll-compare-report" ~/.claude/skills/
 
