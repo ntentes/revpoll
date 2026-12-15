@@ -165,12 +165,21 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
     if args.notes and not args.html:
         print("revpoll: --notes needs --html", file=err)
         return INCOMPLETE
+    if args.repo is not None and not args.repo.strip():
+        print("revpoll: --repo needs a project name", file=err)
+        return INCOMPLETE
     try:
         since = _date(args.since) if args.since else None
         until = _date(args.until) if args.until else None
     except ValueError:
         print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
         return INCOMPLETE
+    if args.html:
+        target = pathlib.Path(args.html).resolve()
+        for guarded in (args.notes, getattr(ledger, "path", None)):
+            if guarded and pathlib.Path(guarded).resolve() == target:
+                print(f"revpoll: --html would overwrite {guarded}; choose another path", file=err)
+                return INCOMPLETE
     notes = None
     if args.notes:
         try:

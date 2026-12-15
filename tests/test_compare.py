@@ -214,9 +214,32 @@ class CompareCliTests(unittest.TestCase):
         self.assertIn("notes file", err)
 
 
-def notes_for(counts, text="<b>XSS</b> in a table"):
+def notes_for(counts, text="<b>XSS</b> in a table", items=None):
+    if items is None:
+        items = [{"model": SONNET, "impact": "high", "text": text}]
     return load_notes(json.dumps({"written": "2026-12-15", "lineups": [{"models": [SOL, SONNET],
-        "counts": counts, "items": [{"model": SONNET, "impact": "high", "text": text}]}]}))
+        "counts": counts, "items": items}]}))
+
+
+    def test_html_will_not_overwrite_its_inputs(self):
+        notes = self.dir / "notes.json"
+        notes.write_text(json.dumps({"written": "2026-12-15", "lineups": []}))
+        ledger_file = self.led.path
+        before = (notes.read_bytes(), ledger_file.read_bytes())
+        code, out, err = self.run_cli(["compare", "--html", str(notes), "--notes", str(notes)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"revpoll: --html would overwrite {notes}; choose another path", err)
+        self.assertEqual(notes.read_bytes(), before[0])
+        code, out, err = self.run_cli(["compare", "--html", str(self.dir / "." / "ledger.db")])
+        self.assertEqual(code, 1)
+        self.assertIn("--html would overwrite", err)
+        self.assertEqual(ledger_file.read_bytes(), before[1])
+
+    def test_empty_repo_is_a_usage_error(self):
+        for value in ("", "  "):
+            code, out, err = self.run_cli(["compare", "--repo", value])
+            self.assertEqual(code, 1)
+            self.assertIn("revpoll: --repo needs a project name", err)
 
 
 class HtmlTests(unittest.TestCase):
@@ -244,7 +267,21 @@ class HtmlTests(unittest.TestCase):
         self.assertIn("&lt;b&gt;XSS&lt;/b&gt;", page)
         self.assertIn("Written by hand as of 2026-12-15", page)
         self.assertNotIn("may be out of date", page)
-        self.assertIn("may be out of date", self.page(notes_for({SONNET: {"high": 2}})))
+        two = [{"model": SONNET, "impact": "high", "text": "a"}] * 2
+        self.assertIn("may be out of date", self.page(notes_for({SONNET: {"high": 2}}, items=two)))
+
+    def test_unattributed_note_and_singular_coverage(self):
+        f7 = dataclasses.replace(R205.findings[6], raised_by=None)
+        review = dataclasses.replace(R205, findings=R205.findings[:6] + (f7,))
+        vs = {k: v for k, v in verdicts().items() if k != (R205.uuid, 7)}
+        page = render_html(build([review], vs), 0, "2020-01-01T00:00:00Z", snapshot_at="2026-12-15T12:00:00Z")
+        self.assertIn("1 finding could not be attributed to either model and is left out.", page)
+        self.assertNotIn("could not be attributed", self.page())
+        self.assertIn("critical or high findings, ", page)
+        one = render_html(build(ALL, verdicts({1: ("invalid", None)})), 0, "2020-01-01T00:00:00Z",
+                          snapshot_at="2026-12-15T12:00:00Z")
+        self.assertRegex(one, r"Of [^<]*'s 1 critical or high finding, ")
+        self.assertNotIn("1 critical or high findings", one)
 
     def test_unreadable_warning(self):
         self.assertIn("could not be read", self.page(unreadable=2))
@@ -254,32 +291,42 @@ class HtmlTests(unittest.TestCase):
         def one(**kw):
             entry = {"models": ["a", "b"], "counts": {}, "items": []}
             entry.update(kw)
-            return json.dumps({"written": "x", "lineups": [entry]})
+            return json.dumps({"written": "2026-12-15", "lineups": [entry]})
         item = {"model": "a", "impact": "high", "text": "t"}
         cases = [
             ("not JSON", "not JSON"),
             ("[]", "must be an object"),
-            ('{"written": "x"}', "must be an object"),
-            ('{"written": "x", "lineups": {}}', "must be an object"),
+            ('{"written": "2026-12-15"}', "must be an object"),
+            ('{"written": "2026-12-15", "lineups": {}}', "must be an object"),
             ('{"written": 5, "lineups": []}', "must be an object"),
             (one(models=["a"]), "the two model labels"),
             (one(items=[{}]), "each item needs"),
             (one(items=[dict(item, model="c")]), "must be one of the two"),
             (one(items=[dict(item, impact="medium")]), "critical or high"),
-            ('{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": []},'
+            ('{"written": "2026-12-15", "lineups": [{"models": ["a", "b"], "counts": {}, "items": []},'
              ' {"models": ["b", "a"], "counts": {}, "items": []}]}', "appears more than once"),
             (one(counts={"a": {"high": -1}}), "whole numbers"),
             (one(counts={"a": {"high": True}}), "whole numbers"),
             (one(counts={"a": {"high": 1.5}}), "whole numbers"),
             (one(counts={"c": {"high": 1}}), "not one of the two models"),
-            (one(items=[dict(item, text="\ud800")]), "not valid Unicode"),
+            (one(items=[dict(item, text="\ud800")], counts={"a": {"high": 1}}), "not valid Unicode"),
+            (one(items=[item]), "items do not match counts"),
+            (one(counts={"a": {"high": 2}}, items=[item]), "items do not match counts"),
+            (one(counts={"a": {"critical": 1}}, items=[item]), "items do not match counts"),
+            (json.dumps({"written": "2026-13-45", "lineups": []}), "written"),
+            (json.dumps({"written": "2026-1-5", "lineups": []}), "written"),
+            (json.dumps({"written": "20261215", "lineups": []}), "written"),
+            (json.dumps({"written": "2026-12-15T00:00", "lineups": []}), "written"),
+            (json.dumps({"written": "x", "lineups": []}), "written"),
+            ("[" * 100000, "could not be read"),
+            ('{"written": "2026-12-15", "lineups": [], "n": 1' + "0" * 5000 + "}", "could not be read"),
         ]
         for bad, fragment in cases:
             with self.subTest(bad=bad):
                 with self.assertRaisesRegex(NotesError, fragment):
                     load_notes(bad)
         # the lone-surrogate case must arrive as a JSON escape, not a Python one
-        self.assertIn("\\ud800", cases[-1][0])
+        self.assertIn("\\ud800", cases[14][0])
 
     def test_coverage_rows_and_cells(self):
         page = self.page()
@@ -296,7 +343,7 @@ class HtmlTests(unittest.TestCase):
 
     def test_notes_problems(self):
         result = build(ALL, DEFAULT)
-        self.assertEqual(notes_problems(result, notes_for({})), [])
+        self.assertEqual(notes_problems(result, notes_for({}, items=[])), [])
         other = load_notes(json.dumps({"written": "2026-12-15", "lineups": [
             {"models": ["x-model", "y-model"], "counts": {}, "items": []}]}))
         problems = notes_problems(result, other)

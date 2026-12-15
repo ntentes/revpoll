@@ -3,6 +3,7 @@ how serious its valid findings were, and whether each caught the other's serious
 
 from __future__ import annotations
 
+import datetime
 import html
 import json
 import re
@@ -285,12 +286,28 @@ class NotesError(ValueError):
 
 def load_notes(text: str) -> dict:
     try:
+        return _load_notes(text)
+    except (RecursionError, ValueError) as exc:
+        if isinstance(exc, NotesError):
+            raise
+        raise NotesError("notes file could not be read") from None
+
+
+def _load_notes(text: str) -> dict:
+    try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise NotesError(f"not JSON ({exc.msg})") from exc
     if not isinstance(data, dict) or not isinstance(data.get("written"), str) \
             or not isinstance(data.get("lineups"), list):
         raise NotesError('must be an object with "written" (a date) and "lineups" (a list)')
+    written = data["written"]
+    try:
+        if len(written) != 10:
+            raise ValueError(written)
+        datetime.date.fromisoformat(written)
+    except ValueError:
+        raise NotesError('"written" must be a date as YYYY-MM-DD') from None
     try:
         # A lone surrogate from a JSON escape cannot be written to the page: refuse it up front.
         json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -319,6 +336,11 @@ def load_notes(text: str) -> dict:
             if item["model"] not in models or item["impact"] not in HIGH_PLUS:
                 raise NotesError(f'line-up {key!r}: an item\'s "model" must be one of the two and its "impact" '
                                  'critical or high')
+        for model in models:
+            for impact in HIGH_PLUS:
+                have = sum(1 for i in entry["items"] if i["model"] == model and i["impact"] == impact)
+                if have != counts.get(model, {}).get(impact, 0):
+                    raise NotesError(f'line-up {key!r}: items do not match counts for {model!r} ({impact})')
         pair_key = tuple(sorted(models))
         if pair_key in lineups:
             raise NotesError(f"line-up {key!r} appears more than once")
@@ -375,6 +397,9 @@ def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
            f"<p>{r} review{'s' if r != 1 else ''} by both, {_e(pair.first[:10])} to {_e(pair.last[:10])}."
            + ((" 1 finding is not judged yet and is left out." if pair.unjudged == 1
                 else f" {pair.unjudged} findings are not judged yet and are left out.") if pair.unjudged else "")
+           + ((" 1 finding could not be attributed to either model and is left out." if pair.unattributed == 1
+                else f" {pair.unattributed} findings could not be attributed to either model and are left out.")
+              if pair.unattributed else "")
            + "</p>"]
 
     out.append("<h3>Invalid findings</h3>")
@@ -412,7 +437,7 @@ def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
                "declined findings.</p><ul>")
     for m, other in ((pair.members[0], pair.members[1]), (pair.members[1], pair.members[0])):
         n, also = _serious_coverage(m)
-        out.append(f"<li>Of {_e(m.label)}'s {n} critical or high findings, {_e(other.label)} also raised "
+        out.append(f"<li>Of {_e(m.label)}'s {n} critical or high finding{'s' if n != 1 else ''}, {_e(other.label)} also raised "
                    f"<strong>{also}</strong> ({_pct(share(also, n))}).</li>")
     out.append("</ul>")
     rows = []
