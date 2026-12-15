@@ -21,12 +21,18 @@ Show the user the two-model line-ups and their review counts, and agree which
 line-up, repository and dates to publish. A line-up is named by its two model
 labels as `revpoll report` shows them: `--lineup model-a model-b`.
 
+Dates are UTC and `--until` is exclusive: to include 15 December, pass
+`--until 2026-12-16`. Filter the `pending` list in step 2 with the same window.
+
 ## 2. Make the numbers complete
 
     revpoll pending --all --repo NAME
 
 Judge only the listed reviews inside the agreed dates and line-up
-(`revpoll findings`, `revpoll record`). For invalid verdicts, give `"why"`:
+(`revpoll findings`, `revpoll record`). If a review is already partly judged,
+run `revpoll check --review <id>` to see which finding numbers still lack a
+final verdict, and record verdicts only for those, so existing verdicts are not
+replaced. For invalid verdicts, give `"why"`:
 `wrong`, `stale` or `intentional`. Leave genuinely undecided findings alone
 and tell the user how many remain; the page reports them as unjudged.
 
@@ -34,9 +40,13 @@ and tell the user how many remain; the page reports them as unjudged.
 
 The "how many invalid verdicts had no why" line is at the end of plain
 `revpoll compare` output (without `--json` or `--html`). If that is a large
-share, read a few of those reasons with `revpoll findings --review <id>`,
-which shows the review's findings; verdict reasons are the ones the agent
-itself recorded. If the user's phrasing differs, suggest terms for `invalid_reason_groups` in
+share, read a few of those reasons. `revpoll findings` does not show verdict
+reasons, so use a read-only query of the ledger (run any revpoll command first
+if it reports a missing `why` column):
+
+    python3 -I -c "import sqlite3,os; c=sqlite3.connect('file:'+os.path.expanduser(os.environ.get('REVPOLL_DB','~/.revpoll/ledger.db'))+'?mode=ro',uri=True); [print(r[0]) for r in c.execute(\"select reason from verdicts where verdict='invalid' and why is null order by id desc limit 20\")]"
+
+If the user's phrasing differs, suggest terms for `invalid_reason_groups` in
 `~/.revpoll/settings.json`, for example:
 
     {"invalid_reason_groups": {"intentional": ["intentional", "by design", "locked user decision"]}}
@@ -73,24 +83,37 @@ recorded in step 2; none may appear.
 
 ## 6. Publish, only with the user's go-ahead
 
-The page is one self-contained file: put it on any static host. On Posit
-Connect, publish it as static content, visible to the owner only at first:
+The page is one self-contained file. Whatever the host, the page must be
+readable only by people the user has named; a public static host is fine only
+if the user says so.
 
-    rsconnect::deployApp(appDir = ".", appFiles = "report.html",
-                         appPrimaryDoc = "report.html", appName = "reviewer-comparison")
+On Posit Connect, publish it as static content. Run `deployApp` from the folder
+that holds `report.html`, and keep the same `appName` so a refresh updates the
+same item rather than creating a new one. A new Connect item's default access
+depends on the server (some default to all logged-in users), so do not deploy
+the real page first. Instead:
 
-Run `deployApp` from the folder that holds `report.html`, and keep the same
-`appName` so a refresh updates the same item rather than creating a new one.
+1. Deploy a placeholder: a one-line `report.html` saying "placeholder".
 
-A new Connect item's default access depends on the server (some default to all
-logged-in users). Immediately set the item's access to specific users (owner
-only) and confirm it, for example with the connectapi R package:
+        rsconnect::deployApp(appDir = ".", appFiles = "report.html",
+                             appPrimaryDoc = "report.html", appName = "reviewer-comparison")
 
-    client <- connectapi::connect()
-    item <- connectapi::content_item(client, "<guid from the deploy output>")
-    connectapi::content_update_access_type(item, "acl")
-    item <- connectapi::content_item(client, "<guid>"); item$content$access_type   # must be "acl"
+2. Set the item's access to specific users (owner only) and confirm it, for
+   example with the connectapi R package (`connectapi::connect()` reads
+   `CONNECT_SERVER` and `CONNECT_API_KEY`):
 
-or in the Connect UI (Access: Specific users or groups). Only then tell the
-user the page is private. Add viewers only when the user names them. To refresh later, rerun steps 2, 5 and 6; if the page warns
-that the notes may be out of date, redo step 4.
+        client <- connectapi::connect()
+        item <- connectapi::content_item(client, "<guid from the deploy output>")
+        connectapi::content_update_access_type(item, "acl")
+        item <- connectapi::content_item(client, "<guid>"); item$content$access_type   # must be "acl"
+
+   or in the Connect UI (Access: Specific users or groups).
+3. List who already has access with `connectapi::get_content_permissions(item)`
+   and tell the user, since a refresh reaches existing viewers. Add viewers only
+   when the user names them.
+4. Only then deploy the real `report.html` to the same item (same `appName`)
+   and tell the user the page is private.
+
+To refresh later, rerun steps 2, 5 and 6. If the page warns that the notes may
+be out of date, redo step 4 and re-render (step 5) before publishing again; do
+not republish a page with a stale warning without telling the user.
