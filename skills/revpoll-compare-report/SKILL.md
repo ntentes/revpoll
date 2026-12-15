@@ -32,17 +32,20 @@ and tell the user how many remain; the page reports them as unjudged.
 
 ## 3. Check how invalid findings were grouped
 
-The text output ends with how many invalid verdicts had no `why` and were
-grouped by keywords. If that is a large share, read a few of those reasons
-(`revpoll findings --review <id>` and the ledger's history) and, if the
-user's phrasing differs, suggest terms for `invalid_reason_groups` in
+The "how many invalid verdicts had no why" line is at the end of plain
+`revpoll compare` output (without `--json` or `--html`). If that is a large
+share, read a few of those reasons with `revpoll findings --review <id>`,
+which shows the review's findings; verdict reasons are the ones the agent
+itself recorded. If the user's phrasing differs, suggest terms for `invalid_reason_groups` in
 `~/.revpoll/settings.json`, for example:
 
     {"invalid_reason_groups": {"intentional": ["intentional", "by design", "locked user decision"]}}
 
 ## 4. Optional: a hand-written list of serious single-model findings
 
-    revpoll compare --details --lineup A B [...]
+    revpoll compare --details --lineup A B
+
+plus the same `--repo`, `--since` and `--until`.
 
 This prints finding text to the terminal only. Draft one plain line per
 finding: what went wrong and why it mattered, with no code, file names,
@@ -59,11 +62,14 @@ warns when they change later.
 
 ## 5. Render and check
 
-    revpoll compare --html report.html [--notes notes.json] --lineup A B [...]
+    revpoll compare --html report.html [--notes notes.json] --lineup A B
 
-Open or screenshot the page and check it reads correctly. Search it for a few
-finding texts, file paths and verdict reasons from step 4 to confirm none
-appear.
+plus the same `--repo`, `--since` and `--until`.
+
+Open or screenshot the page and check it reads correctly. Leak check: search
+the page for every drafted note's source finding text (from `--details`), for
+file paths that appear in those findings, and for a few verdict reasons
+recorded in step 2; none may appear.
 
 ## 6. Publish, only with the user's go-ahead
 
@@ -73,6 +79,18 @@ Connect, publish it as static content, visible to the owner only at first:
     rsconnect::deployApp(appDir = ".", appFiles = "report.html",
                          appPrimaryDoc = "report.html", appName = "reviewer-comparison")
 
-then set access to specific users in Connect and add viewers only when the
-user names them. To refresh later, rerun steps 2, 5 and 6; if the page warns
+Run `deployApp` from the folder that holds `report.html`, and keep the same
+`appName` so a refresh updates the same item rather than creating a new one.
+
+A new Connect item's default access depends on the server (some default to all
+logged-in users). Immediately set the item's access to specific users (owner
+only) and confirm it, for example with the connectapi R package:
+
+    client <- connectapi::connect()
+    item <- connectapi::content_item(client, "<guid from the deploy output>")
+    connectapi::content_update_access_type(item, "acl")
+    item <- connectapi::content_item(client, "<guid>"); item$content$access_type   # must be "acl"
+
+or in the Connect UI (Access: Specific users or groups). Only then tell the
+user the page is private. Add viewers only when the user names them. To refresh later, rerun steps 2, 5 and 6; if the page warns
 that the notes may be out of date, redo step 4.
