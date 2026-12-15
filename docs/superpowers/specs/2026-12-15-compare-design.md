@@ -182,8 +182,9 @@ Steps:
 
 1. Look first: `roborev config list --global --show-origin`, the existing
    `[review.subagents.*]` and `[review.panels.*]` blocks, `roborev doctor`.
-   Back up the config to an absolute path under the roborev data directory,
-   never inside a checkout: `${ROBOREV_DATA_DIR:-$HOME/.roborev}/backups/
+   Back up the config to an absolute path under the roborev data directory
+   (a relative `ROBOREV_DATA_DIR` is relative to home, as revpoll treats it),
+   never inside a checkout: `<data dir>/backups/
    config.toml.pre-dual-<UTC timestamp>`, created with owner-only permissions,
    so earlier backups are kept.
 2. Agree the two reviewers with the user, preferring different model families.
@@ -203,11 +204,15 @@ Steps:
 5. Check: `roborev config validate --global`, `roborev doctor`; restart the
    daemon (`roborev daemon restart`) if it does not pick up the change.
 6. Prove it: run `revpoll baseline` first (on a fresh install this starts the
-   scoring clock before the test review; it never moves an existing one). Then
-   one review of a new trivial commit in the scratch repository with the
-   panel; `roborev job show` must show both members completed (a failed member
-   is a failed setup, even with `allow_failure`); and `revpoll compare --lineup
-   A B --since <today>` must count that review in the two-model line-up.
+   scoring clock before the test review; it never moves an existing one). The
+   proof is the next real review in the user's project, with their go-ahead
+   (the panel reviews every commit from now on, and a real review keeps
+   synthetic data off the scoreboard): `roborev job show` must show both
+   members completed (a failed member is a failed setup, even with
+   `allow_failure`), and `revpoll compare --repo <project> --since <today>`
+   must list a two-model line-up with those two models as revpoll labels them.
+   The step-3 probes show up as one-review line-ups under the scratch project;
+   say so.
 7. Tell the user how to roll back: copy the backup over the config, restart the
    daemon.
 
