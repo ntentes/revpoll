@@ -303,7 +303,7 @@ def _load_notes(text: str) -> dict:
         raise NotesError('must be an object with "written" (a date) and "lineups" (a list)')
     written = data["written"]
     try:
-        if len(written) != 10:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", written, re.ASCII):
             raise ValueError(written)
         datetime.datetime.strptime(written, "%Y-%m-%d")
     except ValueError:

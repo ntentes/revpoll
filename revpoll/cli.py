@@ -208,6 +208,9 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
         print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
         return INCOMPLETE
     if args.html:
+        if not pathlib.Path(args.html).parent.is_dir():
+            print(f"revpoll: the folder for {args.html} does not exist", file=err)
+            return INCOMPLETE
         for guarded in (args.notes, getattr(ledger, "path", None)):
             if not guarded:
                 continue

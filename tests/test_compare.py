@@ -214,6 +214,13 @@ class CompareCliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("notes file", err)
 
+    def test_html_folder_must_exist_before_refreshing(self):
+        target = self.dir / "missing" / "page.html"
+        code, out, err = self.run_cli(["compare", "--html", str(target)])
+        self.assertEqual(code, 1)
+        self.assertIn(f"revpoll: the folder for {target} does not exist", err)
+        self.assertNotIn("refresh", err)
+
     def test_html_will_not_overwrite_its_inputs(self):
         notes = self.dir / "notes.json"
         notes.write_text(json.dumps({"written": "2026-12-15", "lineups": []}))
@@ -353,6 +360,7 @@ class HtmlTests(unittest.TestCase):
             (json.dumps({"written": "20261215", "lineups": []}), "written"),
             (json.dumps({"written": "2026-12-15T00:00", "lineups": []}), "written"),
             (json.dumps({"written": "x", "lineups": []}), "written"),
+            (json.dumps({"written": "2026-12- 5", "lineups": []}), "written"),
             (json.dumps({"written": "2026-W01-1", "lineups": []}), "written"),
             ("[" * 100000, "could not be read"),
             ('{"written": "2026-12-15", "lineups": [], "n": 1' + "0" * 5000 + "}", "could not be read"),
