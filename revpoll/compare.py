@@ -373,7 +373,9 @@ def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
     r = pair.reviews
     out = [f"<h2>{_e(' + '.join(pair.lineup))}</h2>",
            f"<p>{r} review{'s' if r != 1 else ''} by both, {_e(pair.first[:10])} to {_e(pair.last[:10])}."
-           + (f" {pair.unjudged} findings are not judged yet and are left out." if pair.unjudged else "") + "</p>"]
+           + ((" 1 finding is not judged yet and is left out." if pair.unjudged == 1
+                else f" {pair.unjudged} findings are not judged yet and are left out.") if pair.unjudged else "")
+           + "</p>"]
 
     out.append("<h3>Invalid findings</h3>")
     rows = []

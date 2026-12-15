@@ -2,11 +2,12 @@ import dataclasses
 import io
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 
 from revpoll.cli import main
-from revpoll.compare import REASONS, NotesError, build, load_notes, reason_group, render_html, select
+from revpoll.compare import REASONS, NotesError, build, load_notes, notes_problems, reason_group, render_html, select
 from revpoll.ledger import Ledger
 from revpoll.report import build as report_build
 from revpoll.settings import DEFAULT_REASON_GROUPS, Settings
@@ -250,19 +251,70 @@ class HtmlTests(unittest.TestCase):
         self.assertNotIn("could not be read", self.page())
 
     def test_bad_notes(self):
-        for bad in ("[]", '{"written": "x"}', '{"written": "x", "lineups": {}}',
-                    '{"written": "x", "lineups": [{"models": ["a"], "counts": {}, "items": []}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": [{}]}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": '
-                    '[{"model": "c", "impact": "high", "text": "t"}]}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": []},'
-                    ' {"models": ["b", "a"], "counts": {}, "items": []}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {"a": {"high": -1}}, "items": []}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {"c": {"high": 1}}, "items": []}]}',
-                    '{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": '
-                    '[{"model": "a", "impact": "high", "text": "\\ud800"}]}]}'):
-            with self.assertRaises(NotesError, msg=bad):
-                load_notes(bad)
+        def one(**kw):
+            entry = {"models": ["a", "b"], "counts": {}, "items": []}
+            entry.update(kw)
+            return json.dumps({"written": "x", "lineups": [entry]})
+        item = {"model": "a", "impact": "high", "text": "t"}
+        cases = [
+            ("not JSON", "not JSON"),
+            ("[]", "must be an object"),
+            ('{"written": "x"}', "must be an object"),
+            ('{"written": "x", "lineups": {}}', "must be an object"),
+            ('{"written": 5, "lineups": []}', "must be an object"),
+            (one(models=["a"]), "the two model labels"),
+            (one(items=[{}]), "each item needs"),
+            (one(items=[dict(item, model="c")]), "must be one of the two"),
+            (one(items=[dict(item, impact="medium")]), "critical or high"),
+            ('{"written": "x", "lineups": [{"models": ["a", "b"], "counts": {}, "items": []},'
+             ' {"models": ["b", "a"], "counts": {}, "items": []}]}', "appears more than once"),
+            (one(counts={"a": {"high": -1}}), "whole numbers"),
+            (one(counts={"a": {"high": True}}), "whole numbers"),
+            (one(counts={"a": {"high": 1.5}}), "whole numbers"),
+            (one(counts={"c": {"high": 1}}), "not one of the two models"),
+            (one(items=[dict(item, text="\ud800")]), "not valid Unicode"),
+        ]
+        for bad, fragment in cases:
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(NotesError, fragment):
+                    load_notes(bad)
+        # the lone-surrogate case must arrive as a JSON escape, not a Python one
+        self.assertIn("\\ud800", cases[-1][0])
+
+    def test_coverage_rows_and_cells(self):
+        page = self.page()
+        for label in ("Critical (fixed)", "High (fixed)", "Medium", "Low"):
+            self.assertIn(f"<td>{label}</td>", page)
+        cells = re.findall(r'class="cell">(\d+ of \d+)<', page)
+        # per row, claude-sonnet-5-5 then gpt-5.6-sol
+        self.assertEqual(cells, ["1 of 1", "1 of 1", "1 of 2", "1 of 1", "2 of 2", "2 of 2", "1 of 1", "1 of 1"])
+
+    def test_zero_denominator_cell(self):
+        vs = verdicts({5: ("invalid", None), 7: ("fix", "high")})
+        page = render_html(build(ALL, vs), 0, "2020-01-01T00:00:00Z", snapshot_at="2026-12-15T12:00:00Z")
+        self.assertIn(">0 of 0<", page)
+
+    def test_notes_problems(self):
+        result = build(ALL, DEFAULT)
+        self.assertEqual(notes_problems(result, notes_for({})), [])
+        other = load_notes(json.dumps({"written": "2026-12-15", "lineups": [
+            {"models": ["x-model", "y-model"], "counts": {}, "items": []}]}))
+        problems = notes_problems(result, other)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x-model", problems[0])
+        self.assertIn("y-model", problems[0])
+
+    def test_unjudged_sentence_is_singular_aware(self):
+        def page_for(reviews, dropped):
+            vs = {k: v for k, v in verdicts().items() if k not in dropped}
+            return render_html(build(reviews, vs), 0, "2020-01-01T00:00:00Z", snapshot_at="2026-12-15T12:00:00Z")
+        # one review in the pair, so one dropped verdict leaves exactly one finding unjudged
+        one = page_for([R205], {(R205.uuid, 7)})
+        self.assertIn("1 finding is not judged yet and is left out.", one)
+        self.assertNotIn("1 findings", one)
+        two = page_for([R205], {(R205.uuid, 6), (R205.uuid, 7)})
+        self.assertIn("2 findings are not judged yet and are left out.", two)
+        self.assertNotIn("not judged yet", page_for([R205], set()))
 
 
 if __name__ == "__main__":
