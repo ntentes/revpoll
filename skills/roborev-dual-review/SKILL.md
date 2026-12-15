@@ -38,7 +38,9 @@ Read the `[review]`, `[review.subagents.*]` and `[review.panels.*]` blocks of
 "$dir/config.toml" and tell the user what is set today. Back it up beside it,
 keeping earlier backups; if the backup fails, stop: do not edit without one.
 Give the user the exact undo command now, with both paths written out, so it
-still works in a new shell later:
+still works in a new shell later. Say that it copies the whole backup over the
+current config, so it is only right if nothing else was changed since;
+otherwise use step 7:
 
     mkdir -p "$dir/backups"
     backup="$dir/backups/config.toml.pre-dual-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -59,14 +61,16 @@ Probe in a throwaway repository with one trivial commit, so no project code
 goes to a candidate that may be rejected and no stray one-model reviews land
 in the project's scoreboard:
 
-    g="env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git"   # an inherited GIT_DIR must not point git at the user's repository
-    scratch=$(mktemp -d) && cd "$scratch" && $g init -q && echo "x = 1" > a.py \
+    g="env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY git"   # inherited GIT_* variables must not point git at the user's repository
+    scratch=$(mktemp -d) && echo "scratch: $scratch" && cd "$scratch" && $g init -q && echo "x = 1" > a.py \
       && $g add a.py && $g commit -qm "probe" \
       && [ "$($g rev-parse --show-toplevel)" = "$(cd "$scratch" && pwd -P)" ] \
-      && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE roborev review HEAD --panel none --agent <agent> --model <model> [--reasoning <level>] --wait
+      && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR -u GIT_OBJECT_DIRECTORY roborev review HEAD --panel none --agent <agent> --model <model> [--reasoning <level>] --wait
 
 Keep the probe in that one chain: if any step fails, nothing is reviewed. Run
-every probe the same way, from inside "$scratch" only.
+every probe the same way, from inside "$scratch" only (use the path printed
+as `scratch:` if a later command needs it). Delete the scratch directory when
+you are done, also when a probe fails (`rm -rf "$scratch"`, only that path).
 
 Both must finish with a real review. If one fails (unknown model, missing
 access, a provider that does not serve it), stop and tell the user; do not add
@@ -78,9 +82,13 @@ Edit the existing tables in place; do not append. If `[review]`,
 `[review.panels]` or a panel or subagent with the chosen name already exists,
 change those keys there and keep the panel's existing `synthesis_*` keys.
 Never add a second table with the same name: the TOML becomes invalid
-("invalid global config TOML"). Choose subagent names no other panel uses
-(check every `members` list), or ask before changing one that another panel
-also uses. The result should have one block per reviewer and a panel that
+("invalid global config TOML"). If a panel with the chosen name already
+exists and is used for something else (another `members` list, or not the panel
+the user means), pick a new panel name or ask. Choose subagent names no other
+panel uses (check every `members` list), or ask before changing one that
+another panel also uses. When swapping one member, change only `agent`,
+`model`, `provider` and `reasoning` and keep that subagent's existing
+`instructions`, `timeout` and other keys. The result should have one block per reviewer and a panel that
 lists both, with reviews pointed at it:
 
     [review]
@@ -155,7 +163,8 @@ If that line is lost, or the config has changed since: recompute `dir` as in
 step 1 and pick the backup taken before the setup (the newest
 `config.toml.pre-dual-*` in `$dir/backups` that predates it; ask the user if
 unsure). Show `diff <backup> "$dir/config.toml"`. If other settings changed
-since, do not copy the whole file: restore only the `[review]` panel and
-subagent parts by hand. Then restart with the data directory set:
+since, and the diff shows only the panel setup changed, copy the backup over the
+config; if other settings changed too, do not copy the whole file: restore only
+the `[review]` panel and subagent parts by hand. Then restart with the data directory set:
 
     ROBOREV_DATA_DIR="$dir" roborev daemon restart
