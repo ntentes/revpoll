@@ -8,6 +8,7 @@ import os
 import pathlib
 import sqlite3
 import sys
+import tempfile
 import time
 from datetime import datetime
 
@@ -186,6 +187,24 @@ def _same_file(html, other) -> bool:
     return target == guarded
 
 
+def _write_atomically(target: pathlib.Path, text: str) -> None:
+    """Write beside the target, then rename: a failed write never leaves half a page."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=target.parent, delete=False) as tmp:
+        name = tmp.name
+        try:
+            tmp.write(text)
+        except BaseException:
+            tmp.close()
+            os.unlink(name)
+            raise
+    try:
+        os.chmod(name, target.stat().st_mode & 0o777 if target.exists() else 0o644)  # not the temp file's 0600
+        os.replace(name, target)
+    except BaseException:
+        os.unlink(name)
+        raise
+
+
 def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
     if args.details and (args.json or args.html):
         print("revpoll: --details prints finding text and cannot be combined with --json or --html", file=err)
@@ -208,8 +227,19 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
         print("revpoll: --since and --until take a date as YYYY-MM-DD", file=err)
         return INCOMPLETE
     if args.html:
-        if not pathlib.Path(args.html).parent.is_dir():
+        try:
+            target = _resolve(args.html, "html")
+        except _Unresolvable:
+            print(f"revpoll: cannot resolve {args.html}", file=err)
+            return INCOMPLETE
+        if target.is_dir():
+            print(f"revpoll: --html needs a file, and {args.html} is a folder", file=err)
+            return INCOMPLETE
+        if not target.parent.is_dir():
             print(f"revpoll: the folder for {args.html} does not exist", file=err)
+            return INCOMPLETE
+        if not os.access(target.parent, os.W_OK):
+            print(f"revpoll: the folder for {args.html} is not writable", file=err)
             return INCOMPLETE
         for guarded in (args.notes, getattr(ledger, "path", None)):
             if not guarded:
@@ -262,7 +292,11 @@ def _cmd_compare(args, ledger, roborev, stdin, out, err) -> int:
         out.write(compare.render_json(result, unreadable, scored_from))
     elif args.html:
         page = compare.render_html(result, unreadable, scored_from, snapshot_at=utc_now(), notes=notes)
-        pathlib.Path(args.html).write_text(page, encoding="utf-8")
+        try:
+            _write_atomically(pathlib.Path(args.html).resolve(), page)
+        except OSError as exc:
+            print(f"revpoll: could not write {args.html} ({exc})", file=err)
+            return INCOMPLETE
         for problem in compare.notes_problems(result, notes):
             print(f"revpoll: {problem}", file=err)
         print(f"wrote {args.html}", file=out)

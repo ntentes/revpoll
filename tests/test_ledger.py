@@ -77,6 +77,7 @@ class LedgerTests(LedgerCase):
         self.assertEqual(latest[(R205.uuid, 4)].why, "stale")
         self.assertIsNone(latest[(R205.uuid, 5)].why)
 
+    @unittest.skipUnless(sqlite3.sqlite_version_info >= (3, 35), "needs SQLite 3.35+")
     def test_a_ledger_without_the_why_column_is_migrated_and_keeps_its_verdicts(self):
         self.led.upsert_review(R205)
         self.led.add_verdicts([V(R205, 4, "invalid", None, "by design")], {})

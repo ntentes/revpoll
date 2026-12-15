@@ -115,10 +115,12 @@ def _count(scope: Scope, severity: str, verdict: Verdict | None, groups) -> None
         return
     if verdict.verdict == "fix":
         scope.fix += 1
-        scope.fixed_by_impact[verdict.impact] += 1
+        if verdict.impact in scope.fixed_by_impact:
+            scope.fixed_by_impact[verdict.impact] += 1
     else:
         scope.decline += 1
-    scope.valid_by_impact[verdict.impact] += 1
+    if verdict.impact in scope.valid_by_impact:  # an impact revpoll does not know is left out of these counts
+        scope.valid_by_impact[verdict.impact] += 1
 
 
 def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict],
@@ -158,7 +160,8 @@ def build(reviews: list[Review], verdicts: dict[tuple[str, int], Verdict],
                     _count(everything, finding.severity, verdict, groups)
                     if len(raisers) == 1:
                         _count(alone, finding.severity, verdict, groups)
-                    if verdict is not None and verdict.verdict in VALID and _counts_for_coverage(verdict):
+                    if (verdict is not None and verdict.verdict in VALID and verdict.impact in IMPACT_ORDER
+                            and _counts_for_coverage(verdict)):
                         covered[label][verdict.impact][0] += 1
                         covered[label][verdict.impact][1] += len(raisers) == 2
                 if (len(raisers) == 1 and verdict is not None and verdict.verdict == "fix"
@@ -456,7 +459,7 @@ def _pair_html(pair: Pair, result: Comparison, notes: dict | None) -> list[str]:
     out.append(_table(header, rows))
 
     entry = (notes or {}).get("lineups", {}).get(pair.lineup)
-    if entry:
+    if entry and entry["items"]:
         out.append("<h3>The serious findings only one model raised</h3>")
         line = f"Written by hand as of {_e(notes['written'])}."
         now = serious_counts(result, pair.lineup)
@@ -480,7 +483,7 @@ def render_html(result: Comparison, unreadable: int, scored_from: str | None, sn
         f'<p class="note">Snapshot {_e(snapshot_at)}' + (f"; scoring reviews completed since {_e(scored_from)}"
                                                           if scored_from else "") + ".</p>",
         "<p>Each finding a reviewer raises is judged: <strong>fixed</strong>, <strong>declined</strong> (real, but "
-        "not worth changing) or <strong>invalid</strong> (wrong). Fixed and declined findings are "
+        "not worth changing) or <strong>invalid</strong> (not a real problem: wrong, stale, or an intentional choice). Fixed and declined findings are "
         "<em>valid</em>. Each model below is compared only on reviews where both models reviewed the same "
         "change, so they saw the same code. Rates are per 100 of those reviews; <em>on its own</em> means "
         "findings the other model did not also raise.</p>",

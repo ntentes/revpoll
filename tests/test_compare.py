@@ -8,13 +8,13 @@ import tempfile
 import unittest
 
 from revpoll.cli import main
-from revpoll.compare import REASONS, NotesError, build, load_notes, notes_problems, reason_group, render_html, select
-from revpoll.ledger import Ledger
+from revpoll.compare import REASONS, NotesError, Serious, build, load_notes, notes_problems, reason_group, render_html, select
+from revpoll.ledger import Ledger, Verdict
 from revpoll.report import build as report_build
 from revpoll.settings import DEFAULT_REASON_GROUPS, Settings
 
 from tests.helpers import ALL, R205, R214, FailingRoborev, FakeRoborev, V, early
-from tests.test_report import VERDICTS_205, verdict_map
+from tests.test_report import VERDICTS_205, verdict_map, with_reviewers
 
 SONNET, SOL = "claude-sonnet-5-5", "gpt-5.6-sol"
 PAIR = (SONNET, SOL)
@@ -109,6 +109,20 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(member(result, SONNET).all.raised, 6)
 
 
+class OddImpactTests(unittest.TestCase):
+    def test_a_verdict_with_an_unknown_impact_does_not_crash_and_is_left_out_of_impact_counts(self):
+        vs = dict(DEFAULT)
+        key = (R205.uuid, 1)
+        vs[key] = Verdict(R205.uuid, None, 1, vs[key].fingerprint, "fix", "urgent", "odd", "2026-01-01T00:00:00Z")
+        base, odd = build(ALL, DEFAULT), build(ALL, vs)
+        for label in PAIR:
+            a, b = member(base, label), member(odd, label)
+            self.assertEqual((a.all.fix, a.all.decline, a.all.invalid), (b.all.fix, b.all.decline, b.all.invalid))
+            self.assertEqual(sum(b.all.fixed_by_impact.values()), sum(a.all.fixed_by_impact.values()) - 1)
+            self.assertEqual(sum(c.n for c in b.coverage), sum(c.n for c in a.coverage) - 1)
+        render_html(odd, 0, None, snapshot_at="2026-12-15T12:00:00Z")
+
+
 class ReasonGroupTests(unittest.TestCase):
     def group(self, reason, why=None):
         v = dataclasses.replace(V(R205, 4, "invalid", None, reason), why=why)
@@ -128,6 +142,13 @@ class SelectTests(unittest.TestCase):
         result = build(ALL, DEFAULT)
         self.assertEqual(select(result, [PAIR]).pairs, result.pairs)
         self.assertEqual(select(result, [("a", "b")]).pairs, [])
+
+    def test_select_filters_serious_too(self):
+        serious = Serious(lineup=("a", "b"), model="a", impact="high", project="p", commit=None,
+                          review_uuid="u", location=None, problem="x")
+        result = dataclasses.replace(build(ALL, DEFAULT), serious=[serious])
+        self.assertEqual(select(result, [PAIR]).serious, [])
+        self.assertEqual(select(result, [("a", "b")]).serious, [serious])
 
 
 class CompareCliTests(unittest.TestCase):
@@ -170,6 +191,61 @@ class CompareCliTests(unittest.TestCase):
         code, out, err = self.run_cli(["compare", "--lineup", "a", "b"])
         self.assertEqual(code, 1)
         self.assertIn("available", err)
+
+    def add_lineup(self, models):
+        review = dataclasses.replace(with_reviewers(R205, models), uuid="second-lineup-uuid")
+        self.led.upsert_review(review)
+
+    def test_lineup_keeps_one_pair_and_excludes_another(self):
+        self.add_lineup(["model-x", "model-y"])
+        code, out, err = self.run_cli(["compare", "--json"])
+        self.assertEqual(len(json.loads(out)["lineups"]), 2, err)
+        code, out, err = self.run_cli(["compare", "--json", "--lineup", SONNET, SOL])
+        self.assertEqual([x["lineup"] for x in json.loads(out)["lineups"]], [[SONNET, SOL]])
+        code, out, err = self.run_cli(["compare", "--json", "--lineup", "model-y", "model-x"])
+        self.assertEqual([x["lineup"] for x in json.loads(out)["lineups"]], [["model-x", "model-y"]])
+
+    def test_a_label_with_plus_is_matched_exactly(self):
+        self.add_lineup(["alpha + beta", "gamma"])
+        code, out, err = self.run_cli(["compare", "--json", "--lineup", "alpha + beta", "gamma"])
+        self.assertEqual((code, [x["lineup"] for x in json.loads(out)["lineups"]]), (0, [["alpha + beta", "gamma"]]), err)
+        code, out, err = self.run_cli(["compare", "--json", "--lineup", "alpha", "gamma"])
+        self.assertEqual(code, 1)
+
+    def test_details_with_html_is_rejected(self):
+        target = self.dir / "x.html"
+        code, out, err = self.run_cli(["compare", "--details", "--html", str(target)])
+        self.assertEqual(code, 1)
+        self.assertFalse(target.exists())
+
+    def test_json_fails_when_the_refresh_fails(self):
+        out, err = io.StringIO(), io.StringIO()
+        code = main(["compare", "--json"], stdout=out, stderr=err, ledger=self.led,
+                    roborev=FailingRoborev(), settings=Settings())
+        self.assertEqual(code, 3)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_html_target_checks(self):
+        folder = self.dir / "page"
+        folder.mkdir()
+        code, out, err = self.run_cli(["compare", "--html", str(folder)])
+        self.assertEqual(code, 1)
+        self.assertIn("folder", err)
+        gone = self.dir / "gone"
+        link = self.dir / "link.html"
+        link.symlink_to(gone / "real.html")
+        code, out, err = self.run_cli(["compare", "--html", str(link)])
+        self.assertEqual(code, 1)
+        self.assertIn("does not exist", err)
+        self.assertFalse(gone.exists())
+
+    def test_html_is_written_whole_and_leaves_no_temp_files(self):
+        target = self.dir / "ok.html"
+        code, out, err = self.run_cli(["compare", "--html", str(target)])
+        self.assertEqual(code, 0, err)
+        self.assertTrue(target.read_text(encoding="utf-8").strip().endswith("</html>"))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir() if p.suffix != ".db" and "ledger" not in p.name),
+                         ["ok.html"])
 
     def test_json_and_html_are_exclusive(self):
         target = self.dir / "page.html"
@@ -324,6 +400,14 @@ class HtmlTests(unittest.TestCase):
                           snapshot_at="2026-12-15T12:00:00Z")
         self.assertRegex(one, r"Of [^<]*'s 1 critical or high finding, ")
         self.assertNotIn("1 critical or high findings", one)
+
+    def test_a_notes_entry_with_no_items_has_no_section(self):
+        page = self.page(notes_for({}, items=[]))
+        self.assertNotIn("only one model raised", page)
+        self.assertIn("only one model raised", self.page(notes_for({SONNET: {"high": 1}})))
+
+    def test_invalid_is_defined_as_not_a_real_problem(self):
+        self.assertIn("not a real problem: wrong, stale, or an intentional choice", self.page())
 
     def test_unreadable_warning(self):
         self.assertIn("could not be read", self.page(unreadable=2))
