@@ -6,6 +6,15 @@ models produce findings that were actually worth acting on.
 
 Counting raised findings rewards noise. `revpoll` counts what survives triage.
 
+**The main use: two reviewers, one comparison.** Have roborev review every
+commit with two models at once, triage as usual, and revpoll tells you which
+one is worth keeping: how often each was wrong, how much each found that
+mattered, and whether each caught the other's serious findings. The
+[`roborev-dual-review`](skills/roborev-dual-review/SKILL.md) skill sets up the
+panel; `revpoll compare` reads the result, and the
+[`revpoll-compare-report`](skills/revpoll-compare-report/SKILL.md) skill turns
+it into a page you can share. See [Comparing two reviewers](#comparing-two-reviewers).
+
 ## Install
 
 Python 3.11 or later, no dependencies. roborev v0.75 or later.
@@ -108,7 +117,7 @@ revpoll findings 205        # the review's findings, numbered
 revpoll record 205 <<'EOF'  # one verdict per finding
 [{"finding": 1, "verdict": "fix",     "impact": "high", "reason": "bound the LIKE pattern"},
  {"finding": 2, "verdict": "decline", "impact": "low",  "reason": "tests come with the export rewrite"},
- {"finding": 3, "verdict": "invalid",                   "reason": "capped to one page by design"}]
+ {"finding": 3, "verdict": "invalid", "why": "intentional", "reason": "capped to one page by design"}]
 EOF
 revpoll check 205           # exit 0 when every finding has a final verdict
 revpoll pending             # closed reviews whose findings were never recorded
@@ -116,6 +125,8 @@ revpoll baseline            # when scoring starts on this machine
 revpoll report              # the scoreboard
 revpoll report --since 2026-11-01 --repo my-project --by-harness --json
 revpoll models              # reviewer models seen, and how aliases map them
+revpoll compare             # two models on the same commits, side by side
+revpoll compare --lineup model-a model-b --html report.html
 ```
 
 For a panel, the job is the merged review, the one `/roborev-fix` works from.
@@ -134,6 +145,12 @@ reviews that are still open.
 | `decline` | True, but not worth fixing now |
 | `invalid` | Wrong, stale, or an intentional choice |
 | `ask` | Undecided; the review stays open |
+
+For `invalid`, also give `"why"`: `wrong` (the reviewer misread or was
+mistaken), `stale` (already fixed, or about code that has changed) or
+`intentional` (a deliberate choice or a settled decision). It is optional;
+`revpoll compare` groups invalid verdicts without it by the words of their
+reason (see `invalid_reason_groups` under [Settings](#settings)).
 
 ### Impact
 
@@ -227,6 +244,30 @@ By default a model that moves between harnesses stays in the same table;
 Nothing is saved as a file: the report is rebuilt from the ledger each time.
 Redirect `--json` output to keep a copy.
 
+## Comparing two reviewers
+
+`revpoll compare` takes every line-up of exactly two models (the same reviews
+`report` counts, with the same aliases and verdict rules) and sets the two
+side by side:
+
+- **Invalid findings** per 100 reviews, split by why (stale, intentional or
+  wrong) for everything each raised; for what it raised on its own, the total
+  (and, in the HTML page and JSON, how many were wrong).
+- **Valid findings** per 100 reviews, how serious they were, and how many were
+  fixed rather than declined.
+- **Coverage**: of each model's valid findings at each impact, how many the
+  other also raised. Critical and high count fixed findings only.
+
+`--json` prints the counts, `--html FILE` writes a self-contained page,
+`--notes FILE` (with `--html`) adds a hand-written list of the serious
+findings only one model raised, and `--details` prints the text of the fixed
+critical and high findings only one model raised, here only, for drafting that
+list. The list may name fewer findings than the counts show. `--json` and
+`--html` hold counts only, never review text; the page also shows the notes
+you supply. `--lineup MODEL MODEL` (repeatable), `--repo`, `--since` and
+`--until` narrow it. Dates are UTC, and `--until` is exclusive: to include 15
+December, pass `--until 2026-12-16`.
+
 ## Settings
 
 `~/.revpoll/settings.json` (or the path in `REVPOLL_SETTINGS`):
@@ -237,6 +278,10 @@ Redirect `--json` output to keep a copy.
   "min_samples": 20,
   "model_aliases": {
     "gpt-5.6": ["gpt-5.6-sol", "openai/gpt-5.6", {"harness": "copilot", "model": "auto"}]
+  },
+  "invalid_reason_groups": {
+    "stale": ["stale", "already fixed"],
+    "intentional": ["intentional", "by design"]
   }
 }
 ```
@@ -247,6 +292,10 @@ Redirect `--json` output to keep a copy.
   string matches on any harness; an object matches on one harness only and
   wins over a string. Aliases apply when the report is built, so changing one
   regroups past results. `revpoll models` shows the spellings in the ledger.
+- `invalid_reason_groups`: for invalid verdicts recorded without `why`, the
+  words (matched at the start of a word) that put a reason in the stale or
+  intentional group; anything else counts as wrong. Setting a group replaces
+  its default list.
 
 The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`). It uses
 SQLite's rollback journal, which relies only on file locks. That makes it
@@ -304,6 +353,20 @@ entry if you know which it was.
 - Cost per valid finding appears only when roborev reports a cost.
 - If roborev's output changes shape, affected reviews are listed under
   "skipped" in every report until revpoll can read them.
+
+## Skills
+
+Two agent skills ship in `skills/`:
+
+- `roborev-dual-review`: set up, change or undo a two-reviewer roborev panel.
+- `revpoll-compare-report`: produce the two-reviewer comparison and publish it.
+
+revpoll itself never configures roborev; the skills are instructions your
+agent follows with roborev's and revpoll's own commands. Install by linking
+the folder where your agent looks for skills, for Claude Code:
+
+    ln -s "$PWD/skills/roborev-dual-review" ~/.claude/skills/
+    ln -s "$PWD/skills/revpoll-compare-report" ~/.claude/skills/
 
 ## Development
 
