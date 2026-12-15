@@ -38,13 +38,13 @@ and tell the user how many remain; the page reports them as unjudged.
 
 ## 3. Check how invalid findings were grouped
 
-The "how many invalid verdicts had no why" line is at the end of plain
-`revpoll compare` output (without `--json` or `--html`). If that is a large
-share, read a few of those reasons. `revpoll findings` does not show verdict
+The "had no why" count appears after each line-up's block in plain
+`revpoll compare` output (and in JSON as `invalid_reason_from_keywords`). If
+that is a large share, read a few of those reasons. `revpoll findings` does not show verdict
 reasons, so use a read-only query of the ledger (run any revpoll command first
 if it reports a missing `why` column):
 
-    python3 -I -c "import sqlite3,os; c=sqlite3.connect('file:'+os.path.expanduser(os.environ.get('REVPOLL_DB','~/.revpoll/ledger.db'))+'?mode=ro',uri=True); [print(r[0]) for r in c.execute(\"select reason from verdicts where verdict='invalid' and why is null order by id desc limit 20\")]"
+    python3 -I -c "import sqlite3,os; c=sqlite3.connect('file:'+os.path.expanduser(os.environ.get('REVPOLL_DB','~/.revpoll/ledger.db'))+'?mode=ro',uri=True); [print(r[0]) for r in c.execute(\"select reason from verdicts where id in (select max(id) from verdicts group by review_uuid, finding) and verdict='invalid' and why is null order by id desc limit 20\")]"
 
 If the user's phrasing differs, suggest terms for `invalid_reason_groups` in
 `~/.revpoll/settings.json`, for example:
@@ -87,13 +87,14 @@ The page is one self-contained file. Whatever the host, the page must be
 readable only by people the user has named; a public static host is fine only
 if the user says so.
 
-On Posit Connect, publish it as static content. Run `deployApp` from the folder
-that holds `report.html`, and keep the same `appName` so a refresh updates the
-same item rather than creating a new one. A new Connect item's default access
+On Posit Connect, publish it as static content. Every deploy of the real page
+passes `appId`, so it updates the same item rather than creating a new one. A new Connect item's default access
 depends on the server (some default to all logged-in users), so on the first
 publish do not deploy the real page first. Instead:
 
-1. Deploy a placeholder: a one-line `report.html` saying "placeholder".
+1. Deploy a placeholder from a separate temporary folder (not the folder with
+   the real `report.html`): a one-line `report.html` saying "placeholder".
+   Keep the GUID and appId the deploy prints.
 
         rsconnect::deployApp(appDir = ".", appFiles = "report.html",
                              appPrimaryDoc = "report.html", appName = "reviewer-comparison")
@@ -112,12 +113,18 @@ publish do not deploy the real page first. Instead:
    and tell the user, since a refresh reaches existing viewers. Add viewers only
    when the user names them. If the list shows viewers or groups the user did
    not name, stop and ask before deploying; do not publish to them on your own.
-4. Only then deploy the real `report.html` to the same item (same `appName`)
-   and tell the user the page is private.
+4. Only then deploy the real page from the folder with the real `report.html`
+   (re-render it, step 5, first if in doubt), to the item you locked:
+
+        rsconnect::deployApp(appDir = ".", appFiles = "report.html",
+                             appPrimaryDoc = "report.html", appId = "<that id>")
+
+   Afterwards confirm the content GUID matches and `access_type` is still
+   "acl", then tell the user the page is private.
 
 To refresh an existing item, skip the placeholder, so current viewers are never
 shown one: check the access type and list the current viewers first (steps 2 and
 3 above, asking about any the user did not name), then deploy the real page
-directly. To refresh later, rerun steps 2, 5 and 6. If the page warns that the notes may
+directly, again with `appId`. To refresh later, rerun steps 2, 5 and 6. If the page warns that the notes may
 be out of date, redo step 4 and re-render (step 5) before publishing again; do
 not republish a page with a stale warning without telling the user.
