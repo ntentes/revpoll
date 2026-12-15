@@ -49,13 +49,14 @@ No change to how reviews are synced or how `report` counts.
 ## 2. `revpoll compare`
 
 ```
-revpoll compare [--since D] [--until D] [--repo NAME] [--lineup "A + B"]...
+revpoll compare [--since D] [--until D] [--repo NAME] [--lineup A B]...
                 [--json | --html FILE [--notes FILE]] [--details]
 ```
 
-`--lineup` (repeatable) keeps only the named two-model line-ups, written as the
-two labels joined by " + " in either order; an unknown line-up is a usage error
-that lists the ones available.
+`--lineup A B` (repeatable) keeps only the named two-model line-ups; the two
+labels are separate arguments, in either order, so a label that itself contains
+" + " is never ambiguous. An unknown line-up is a usage error that lists the
+ones available.
 
 Same reviews as `report` (`ops.scored_reviews`, same `--since/--until/--repo`),
 grouped by line-up with `report.labels_for` and the model aliases. Only
@@ -96,7 +97,9 @@ shares of judged or valid findings).
 - `--json`: `{"lineups": [...], "skipped_lineups": N, "unreadable_reviews": N,
   "scored_from": ...}`. Counts only; never finding text, locations or verdict
   reasons. `unreadable_reviews` comes from the existing unread-review handling
-  (`ops.unread_notes`); text and HTML show a warning when it is not zero,
+  (`ops.unread_notes`, which gains `since`/`until` so rows with a known
+  completion time outside the window are not counted; rows whose time cannot
+  be read still count); text and HTML show a warning when it is not zero,
   without review ids or parser messages.
 - `--html FILE`: one self-contained HTML file (inline CSS, no scripts, no
   external requests). Sections: intro (snapshot time, what fixed / declined /
@@ -111,9 +114,9 @@ shares of judged or valid findings).
 
   ```json
   {"written": "2026-12-15",
-   "lineups": {"gemini-4-carbon + openai.gpt-6.2-astra": {
+   "lineups": [{"models": ["gemini-4-carbon", "openai.gpt-6.2-astra"],
      "counts": {"openai.gpt-6.2-astra": {"critical": 1, "high": 8}, "gemini-4-carbon": {"high": 1}},
-     "items": [{"model": "openai.gpt-6.2-astra", "impact": "critical", "text": "..."}]}}}
+     "items": [{"model": "openai.gpt-6.2-astra", "impact": "critical", "text": "..."}]}]}
   ```
 
   `counts` are the per-impact numbers of serious findings only that model
@@ -150,12 +153,12 @@ phrasing adds terms (for example `"intentional": ["intentional", "by design",
 `description`) so Claude Code and other agents that read SKILL.md can load it.
 Steps:
 
-1. `revpoll pending --all` (open reviews count too), and judge what is
-   outstanding, so the numbers are complete; leave genuinely undecided ones and
-   say so.
-2. `revpoll compare` to see which two-model line-ups exist; agree with the user
+1. `revpoll compare` to see which two-model line-ups exist; agree with the user
    which line-ups, repository and dates to publish, and pass the same
    `--lineup`, `--repo`, `--since` and `--until` to every later command.
+2. `revpoll pending --all --repo NAME` (open reviews count too), and judge only
+   the listed reviews inside the agreed dates and line-up, so the numbers are
+   complete; leave genuinely undecided ones and say so.
 3. Spot-check the reason grouping: if `invalid_reason_from_keywords` is high,
    read a sample of reasons (locally) and suggest `invalid_reason_groups`
    terms.
@@ -179,12 +182,18 @@ Steps:
 
 1. Look first: `roborev config list --global --show-origin`, the existing
    `[review.subagents.*]` and `[review.panels.*]` blocks, `roborev doctor`.
-   Back up the config to `backups/config.toml.pre-dual-<date>`.
+   Back up the config to an absolute path under the roborev data directory,
+   never inside a checkout: `${ROBOREV_DATA_DIR:-$HOME/.roborev}/backups/
+   config.toml.pre-dual-<UTC timestamp>`, created with owner-only permissions,
+   so earlier backups are kept.
 2. Agree the two reviewers with the user, preferring different model families.
    Use only agents and harnesses that are installed and allowed by the user's
    organisation; never install a new tool without asking.
-3. Try each one alone: `roborev review HEAD --panel none --agent <a> --model <m>
-   [--reasoning <r>] --wait`. Drop a model that fails rather than add it.
+3. Try each one alone, in a throwaway scratch repository holding one trivial
+   commit (so no project code goes to a candidate that may be rejected, and no
+   stray one-model reviews land in the project's scoreboard): `roborev review
+   HEAD --panel none --agent <a> --model <m> [--reasoning <r>] --wait`. Drop a
+   model that fails rather than add it.
 4. Edit the config: one `[review.subagents.<name>]` block per reviewer (agent,
    model, provider, reasoning, review_type `default`, `non_voting = false`),
    a `[review.panels.<name>]` block with both as `members`, and
@@ -193,8 +202,12 @@ Steps:
    one-model line-up in revpoll.
 5. Check: `roborev config validate --global`, `roborev doctor`; restart the
    daemon (`roborev daemon restart`) if it does not pick up the change.
-6. Prove it: one real `roborev review HEAD --wait`; `roborev job show` lists two
-   reviewers; `revpoll models` shows both after the review is synced.
+6. Prove it: run `revpoll baseline` first (on a fresh install this starts the
+   scoring clock before the test review; it never moves an existing one). Then
+   one review of a new trivial commit in the scratch repository with the
+   panel; `roborev job show` must show both members completed (a failed member
+   is a failed setup, even with `allow_failure`); and `revpoll compare --lineup
+   A B --since <today>` must count that review in the two-model line-up.
 7. Tell the user how to roll back: copy the backup over the config, restart the
    daemon.
 
@@ -232,8 +245,11 @@ panel sample) and synthetic verdicts:
   location or verdict reason appears; notes warning when counts differ, absent
   when they match; text is escaped.
 - `--details` cannot be combined with `--json`/`--html`.
-- `--lineup` keeps only the named pair (in either order); an unknown pair is a
-  usage error; a second pair in the same repository and dates is excluded.
+- `--lineup A B` keeps only the named pair (in either order); an unknown pair is
+  a usage error; a second pair in the same repository and dates is excluded; a
+  label containing " + " is matched exactly.
+- `unread_notes` with `since`/`until` leaves out unreadable rows dated outside
+  the window and keeps rows with no readable date.
 - Unattributed findings without a verdict count in `unjudged`, matching
   `report`.
 - `unreadable_reviews` is reported and the HTML warns without ids.
