@@ -90,8 +90,8 @@ if the user says so.
 On Posit Connect, publish it as static content. Run `deployApp` from the folder
 that holds `report.html`, and keep the same `appName` so a refresh updates the
 same item rather than creating a new one. A new Connect item's default access
-depends on the server (some default to all logged-in users), so do not deploy
-the real page first. Instead:
+depends on the server (some default to all logged-in users), so on the first
+publish do not deploy the real page first. Instead:
 
 1. Deploy a placeholder: a one-line `report.html` saying "placeholder".
 
@@ -110,10 +110,14 @@ the real page first. Instead:
    or in the Connect UI (Access: Specific users or groups).
 3. List who already has access with `connectapi::get_content_permissions(item)`
    and tell the user, since a refresh reaches existing viewers. Add viewers only
-   when the user names them.
+   when the user names them. If the list shows viewers or groups the user did
+   not name, stop and ask before deploying; do not publish to them on your own.
 4. Only then deploy the real `report.html` to the same item (same `appName`)
    and tell the user the page is private.
 
-To refresh later, rerun steps 2, 5 and 6. If the page warns that the notes may
+To refresh an existing item, skip the placeholder, so current viewers are never
+shown one: check the access type and list the current viewers first (steps 2 and
+3 above, asking about any the user did not name), then deploy the real page
+directly. To refresh later, rerun steps 2, 5 and 6. If the page warns that the notes may
 be out of date, redo step 4 and re-render (step 5) before publishing again; do
 not republish a page with a stale warning without telling the user.
