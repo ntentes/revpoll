@@ -89,7 +89,9 @@ class LedgerTests(LedgerCase):
         self.addCleanup(reopened.close)
         latest = reopened.latest_verdicts(R205.uuid)
         self.assertEqual((latest[(R205.uuid, 4)].reason, latest[(R205.uuid, 4)].why), ("by design", None))
-        cols = {row[1] for row in sqlite3.connect(self.path).execute("PRAGMA table_info(verdicts)")}
+        check = sqlite3.connect(self.path)
+        self.addCleanup(check.close)
+        cols = {row[1] for row in check.execute("PRAGMA table_info(verdicts)")}
         self.assertIn("why", cols)
 
 
