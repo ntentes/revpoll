@@ -448,7 +448,7 @@ baseline in use.
 
 ### A home directory shared between machines
 
-Found on Posit Workbench, where each session is a separate pod with its own
+Found on a hosted IDE where each session is a separate container with its own
 loopback but the same network-mounted `$HOME`:
 
 - The ledger uses SQLite's rollback journal. WAL needs shared memory, which

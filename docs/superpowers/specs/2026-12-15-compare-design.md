@@ -1,6 +1,6 @@
 # `revpoll compare` and the comparison-report skill — design
 
-Date: 2026-12-15. Status: approved in conversation with the owner.
+Date: 2026-12-15. Status: approved.
 
 ## Purpose
 
@@ -114,9 +114,9 @@ shares of judged or valid findings).
 
   ```json
   {"written": "2026-12-15",
-   "lineups": [{"models": ["gemini-4-carbon", "openai.gpt-6.2-astra"],
-     "counts": {"openai.gpt-6.2-astra": {"critical": 1, "high": 8}, "gemini-4-carbon": {"high": 1}},
-     "items": [{"model": "openai.gpt-6.2-astra", "impact": "critical", "text": "..."}]}]}
+   "lineups": [{"models": ["model-a", "model-b"],
+     "counts": {"model-a": {"critical": 1, "high": 3}, "model-b": {"high": 1}},
+     "items": [{"model": "model-a", "impact": "critical", "text": "..."}]}]}
   ```
 
   `counts` are the per-impact numbers of serious findings only that model
