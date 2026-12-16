@@ -71,13 +71,15 @@ case "$SOURCE" in
   git+*) need git || die "git is needed to install from GitHub; install git and run this again" ;;
 esac
 
-# 1. revpoll itself
+# 1. revpoll itself. BIN is where the chosen tool puts its executables.
 if need uv; then
   say "installing revpoll ($REF) with uv"
   uv tool install --force --reinstall --refresh "revpoll @ $SOURCE"
+  BIN=$(uv tool dir --bin 2>/dev/null || true)
 elif need pipx; then
   say "installing revpoll ($REF) with pipx"
   pipx install --force "$SOURCE"
+  BIN=$(pipx environment --value PIPX_BIN_DIR 2>/dev/null || true)
 else
   need python3 || die "python3 3.11 or later is needed (or install uv: https://docs.astral.sh/uv/)"
   python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
@@ -85,25 +87,33 @@ else
   say "installing revpoll ($REF) with pip --user"
   python3 -m pip install --user --upgrade --force-reinstall "revpoll @ $SOURCE" \
     || die "pip could not install revpoll (pip may be missing, or the environment externally managed); install uv (https://docs.astral.sh/uv/) or pipx and run this again"
+  BIN="$(python3 -m site --user-base 2>/dev/null || echo "$HOME/.local")/bin"
 fi
 
-if need revpoll; then
-  REVPOLL=revpoll
-else
-  # Installed, but its bin directory is not on PATH yet.
-  for dir in "${UV_TOOL_BIN_DIR:-}" "${XDG_BIN_HOME:-}" "$HOME/.local/bin"; do
-    if [ -n "$dir" ] && [ -x "$dir/revpoll" ]; then REVPOLL="$dir/revpoll"; break; fi
-  done
-  [ -n "${REVPOLL:-}" ] || die "revpoll was installed but is not on PATH; add its bin directory (often ~/.local/bin) to PATH and run: revpoll install-hook"
-  say "note: $(dirname "$REVPOLL") is not on your PATH; add it (for uv: uv tool update-shell)"
+# The copy just installed, not whichever revpoll happens to come first on PATH.
+REVPOLL=""
+if [ -n "${BIN:-}" ] && [ -x "$BIN/revpoll" ]; then
+  REVPOLL="$BIN/revpoll"
+elif need revpoll; then
+  REVPOLL=$(command -v revpoll)
+fi
+if [ -n "$REVPOLL" ]; then
+  ON_PATH=$(command -v revpoll 2>/dev/null || true)
+  if [ -z "$ON_PATH" ]; then
+    say "note: $(dirname "$REVPOLL") is not on your PATH; add it (for uv: uv tool update-shell)"
+  elif [ "$ON_PATH" != "$REVPOLL" ]; then
+    say "warning: another revpoll comes first on your PATH ($ON_PATH); the one just installed is $REVPOLL"
+  fi
 fi
 
-# 2. the hook
+# 2. the hook, recorded with the absolute path of the copy just installed
 if [ -n "$NO_HOOK" ]; then
   say "skipping the hook (run 'revpoll install-hook --agent $AGENT' later)"
 else
+  [ -n "$REVPOLL" ] || die "revpoll was installed but cannot be found; add its bin directory to PATH and run: revpoll install-hook --agent $AGENT"
   say "installing the $AGENT hook"
-  "$REVPOLL" install-hook --agent "$AGENT"
+  # install-hook writes the first revpoll on PATH into the hook, so put this one first.
+  PATH="$(dirname "$REVPOLL"):$PATH" "$REVPOLL" install-hook --agent "$AGENT"
 fi
 
 # 3. the skills
@@ -121,18 +131,29 @@ elif [ -n "$NO_SKILLS" ]; then
   say "skipping the skills"
 else
   need curl || die "curl is needed to fetch the skills (or run with --no-skills)"
+  installed=""
   for name in $SKILLS; do
     dest="$SKILLS_DIR/$name"
+    if [ -L "$dest" ]; then
+      # Linked to a clone (see the README): leave it to follow that clone.
+      say "leaving $dest alone: it is a link ($(readlink "$dest"))"
+      continue
+    fi
     mkdir -p "$dest"
-    tmp="$dest/SKILL.md.download"
+    tmp=$(mktemp "$dest/.SKILL.md.XXXXXX") || die "cannot write in $dest"
     curl -fsSL "$RAW/skills/$name/SKILL.md" -o "$tmp" || { rm -f "$tmp"; die "could not download the $name skill"; }
     if [ -f "$dest/SKILL.md" ] && ! cmp -s "$tmp" "$dest/SKILL.md"; then
-      mv "$dest/SKILL.md" "$dest/SKILL.md.bak"
-      say "kept your previous $name skill as $dest/SKILL.md.bak"
+      backup="$dest/SKILL.md.$(date -u +%Y%m%dT%H%M%SZ).bak"
+      n=1
+      while [ -e "$backup" ]; do backup="$dest/SKILL.md.$(date -u +%Y%m%dT%H%M%SZ).$n.bak"; n=$((n + 1)); done
+      mv "$dest/SKILL.md" "$backup"
+      say "kept your previous $name skill as $backup"
     fi
+    chmod 644 "$tmp"
     mv "$tmp" "$dest/SKILL.md"
+    installed="$installed $name"
   done
-  say "skills installed in $SKILLS_DIR: $SKILLS"
+  [ -z "$installed" ] || say "skills installed in $SKILLS_DIR:$installed"
 fi
 
 say "done. Run 'revpoll report' after your next triaged review."

@@ -455,7 +455,7 @@ loopback but the same network-mounted `$HOME`:
   separate hosts do not share, so two sessions writing a WAL ledger on a
   shared home can lose writes or corrupt it. A WAL ledger from an earlier
   version is converted on open.
-- roborev's daemon listens on one pod's loopback, so `roborev` hangs in every
+- roborev's daemon listens on one session's loopback, so `roborev` hangs in every
   other session. Each roborev call gets 20 seconds, 8 inside a hook, and when
   it runs out and the daemon's log was written in the last two minutes, the
   error says the daemon belongs to another session.

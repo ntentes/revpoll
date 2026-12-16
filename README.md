@@ -84,11 +84,11 @@ Install the new version over the old one, then run `install-hook` again for
 each agent you use:
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh   # add your original options: sh -s -- --agent codex ...
 # or: uv tool install --reinstall --refresh "git+https://github.com/ntentes/revpoll.git"
 # or: python3 -m pip install --user --force-reinstall "git+https://github.com/ntentes/revpoll.git"
 # or, for an editable install from a clone: git pull
-revpoll install-hook
+revpoll install-hook                  # with --agent NAME for each agent you use
 ```
 
 The version number does not change between commits, so a plain upgrade may
@@ -126,7 +126,8 @@ To remove revpoll entirely:
 ```sh
 revpoll uninstall-hook                # once per agent: --agent codex, --agent copilot
 uv tool uninstall revpoll             # or: pipx uninstall revpoll / python3 -m pip uninstall revpoll
-rm -r ~/.claude/skills/roborev-dual-review ~/.claude/skills/revpoll-compare-report
+rm ~/.claude/skills/roborev-dual-review/SKILL.md ~/.claude/skills/revpoll-compare-report/SKILL.md
+# then remove those two folders if nothing else (such as a SKILL.md.*.bak) is left in them;
 # ~/.revpoll holds the ledger and settings; delete it only if you want them gone
 ```
 
