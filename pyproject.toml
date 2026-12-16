@@ -8,6 +8,11 @@ version = "0.1.0"
 description = "Scoreboard of which roborev reviewer models produce findings worth acting on"
 requires-python = ">=3.11"
 dependencies = []
+readme = "README.md"
+
+[project.urls]
+Homepage = "https://github.com/ntentes/revpoll"
+Issues = "https://github.com/ntentes/revpoll/issues"
 
 [project.scripts]
 revpoll = "revpoll.cli:main"

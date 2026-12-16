@@ -20,7 +20,29 @@ it into a page you can share. See [Comparing two reviewers](#comparing-two-revie
 Python 3.11 or later, no dependencies. roborev v0.75 or later.
 
 ```sh
-python3 -m pip install --user -e .
+curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh
+```
+
+That installs revpoll (with [uv](https://docs.astral.sh/uv/) if you have it,
+else pipx, else `pip --user`), runs `revpoll install-hook` for Claude Code and
+copies the two [skills](#skills) into `~/.claude/skills`. Options go after
+`sh -s --`:
+
+```sh
+curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh -s -- --agent codex
+# --agent claude-code|codex|copilot   which agent's hook to install (default claude-code)
+# --no-hook / --no-skills             leave those out
+# --ref v0.1.0                        a tag, branch or commit instead of main
+# --skills-dir DIR                    where skills go (needed for codex or copilot)
+```
+
+[`install.sh`](install.sh) is short; read it first if you prefer. To install
+by hand:
+
+```sh
+uv tool install "git+https://github.com/ntentes/revpoll.git"
+# or: pipx install "git+https://github.com/ntentes/revpoll.git"
+# or, from a clone: python3 -m pip install --user -e .
 revpoll install-hook                  # Claude Code
 revpoll install-hook --agent codex    # Codex
 revpoll install-hook --agent copilot  # GitHub Copilot CLI
@@ -62,8 +84,9 @@ Install the new version over the old one, then run `install-hook` again for
 each agent you use:
 
 ```sh
-uv tool install --reinstall --refresh "git+ssh://git@github.com/ntentes/revpoll.git"
-# or: python3 -m pip install --user --force-reinstall "git+ssh://git@github.com/ntentes/revpoll.git"
+curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh
+# or: uv tool install --reinstall --refresh "git+https://github.com/ntentes/revpoll.git"
+# or: python3 -m pip install --user --force-reinstall "git+https://github.com/ntentes/revpoll.git"
 # or, for an editable install from a clone: git pull
 revpoll install-hook
 ```
@@ -97,6 +120,15 @@ found:
   run `revpoll baseline` straight away: it creates the new ledger, and the
   clock starts when it does, not when the old one was removed. Leave
   `~/.revpoll/settings.json` in place; it holds your settings.
+
+To remove revpoll entirely:
+
+```sh
+revpoll uninstall-hook                # once per agent: --agent codex, --agent copilot
+uv tool uninstall revpoll             # or: pipx uninstall revpoll / python3 -m pip uninstall revpoll
+rm -r ~/.claude/skills/roborev-dual-review ~/.claude/skills/revpoll-compare-report
+# ~/.revpoll holds the ledger and settings; delete it only if you want them gone
+```
 
 ## How it fits your workflow
 
@@ -302,8 +334,8 @@ December, pass `--until 2026-12-16`.
 The ledger is `~/.revpoll/ledger.db` (or the path in `REVPOLL_DB`). It uses
 SQLite's rollback journal, which relies only on file locks. That makes it
 usable on a home directory shared between machines, provided the filesystem
-gives real cross-host file locking (Lustre mounted with `flock` does; a mount
-with client-local locks does not). A ledger created in WAL mode by an earlier
+gives real cross-host file locking (some network filesystems do when mounted
+with cross-host locking; a mount with client-local locks does not). A ledger created in WAL mode by an earlier
 version is converted the next time it is opened. If another session has it
 open at that moment the command stops and asks you to try again, rather than
 write to a WAL ledger that another machine may be using.
@@ -322,9 +354,9 @@ harness's own limit of about 30. If roborev does not answer:
 - The hook lets the close through with a one-line warning.
 - If roborev's daemon wrote its log in the last two minutes, the message says
   the daemon is probably running where this session cannot reach it. That is
-  what happens on a home directory shared between machines, such as one
-  Workbench session per pod: only the session that started the daemon can
-  reach it. Stop it there, or run revpoll there.
+  what happens on a home directory shared between machines, such as hosted
+  IDE sessions that each run in their own container: only the session that
+  started the daemon can reach it. Stop it there, or run revpoll there.
 
 A review that recorded no model, as older roborev versions did when the
 harness's default model was used, is counted under `<harness>-default`, for
@@ -364,8 +396,9 @@ Two agent skills ship in `skills/`:
 - `revpoll-compare-report`: produce the two-reviewer comparison and publish it.
 
 revpoll itself never configures roborev; the skills are instructions your
-agent follows with roborev's and revpoll's own commands. Install by linking
-the folder where your agent looks for skills, for Claude Code:
+agent follows with roborev's and revpoll's own commands. The
+[installer](#install) copies them into `~/.claude/skills` (or `--skills-dir`).
+From a clone you can link them instead, so they follow `git pull`:
 
     mkdir -p ~/.claude/skills
     ln -s "$PWD/skills/roborev-dual-review" ~/.claude/skills/
@@ -380,4 +413,4 @@ python3 -m unittest discover -s tests -v
 Tests run against sanitised roborev output in `tests/fixtures/` and need no
 roborev daemon. See `tests/fixtures/README.md` for how each was captured.
 
-Design and plan: `docs/superpowers/`.
+Design notes: `docs/superpowers/specs/`.
