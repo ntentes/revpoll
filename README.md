@@ -6,7 +6,7 @@ models produce findings that were actually worth acting on.
 
 Counting raised findings rewards noise. `revpoll` counts what survives triage.
 
-**The main use: two reviewers, one comparison.** Have roborev review every
+**Two reviewers, one comparison:** Have roborev review every
 commit with two models at once, triage as usual, and revpoll helps you decide which
 one is worth keeping: how often each was wrong, how much each found that
 mattered, and whether each caught the other's serious findings. The
