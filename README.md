@@ -128,15 +128,17 @@ found:
 
 To remove revpoll entirely:
 
-```sh
-revpoll uninstall-hook                # once per agent: --agent codex, --agent copilot
-uv tool uninstall revpoll             # or: pipx uninstall revpoll / python3 -m pip uninstall revpoll
-rm ~/.claude/skills/roborev-dual-review/SKILL.md ~/.claude/skills/revpoll-compare-report/SKILL.md
-# then remove those two folders if nothing else (such as a SKILL.md.*.bak) is left in them;
-# if you linked them to a clone, remove the links (rm ~/.claude/skills/<name>), not the files;
-# with --skills-dir, use that folder instead of ~/.claude/skills;
-# ~/.revpoll holds the ledger and settings; delete it only if you want them gone
-```
+1. `revpoll uninstall-hook`, once per agent you installed it for
+   (`--agent codex`, `--agent copilot`).
+2. `uv tool uninstall revpoll` (or `pipx uninstall revpoll`, or
+   `python3 -m pip uninstall revpoll`).
+3. The skills, if the installer copied them: delete `SKILL.md` in
+   `~/.claude/skills/roborev-dual-review` and
+   `~/.claude/skills/revpoll-compare-report` (or in your `--skills-dir`), then
+   the folders if nothing else, such as a `SKILL.md.*.bak`, is left in them. If
+   you linked those folders to a clone instead, delete only the links.
+4. `~/.revpoll` holds the ledger and settings; delete it only if you want them
+   gone.
 
 ## How it fits your workflow
 
