@@ -96,6 +96,7 @@ if [ -n "${BIN:-}" ] && [ -x "$BIN/revpoll" ]; then
   REVPOLL="$BIN/revpoll"
 elif need revpoll; then
   REVPOLL=$(command -v revpoll)
+  say "warning: could not confirm where revpoll was just installed; using $REVPOLL from PATH"
 fi
 if [ -n "$REVPOLL" ]; then
   ON_PATH=$(command -v revpoll 2>/dev/null || true)

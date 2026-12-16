@@ -84,8 +84,13 @@ Install the new version over the old one, then run `install-hook` again for
 each agent you use:
 
 ```sh
-curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh   # add your original options: sh -s -- --agent codex ...
-# or: uv tool install --reinstall --refresh "git+https://github.com/ntentes/revpoll.git"
+curl -LsSf https://raw.githubusercontent.com/ntentes/revpoll/main/install.sh | sh   # repeat your original options: sh -s -- --agent codex ...
+```
+
+The installer runs `install-hook` itself. By hand instead:
+
+```sh
+uv tool install --reinstall --refresh "git+https://github.com/ntentes/revpoll.git"
 # or: python3 -m pip install --user --force-reinstall "git+https://github.com/ntentes/revpoll.git"
 # or, for an editable install from a clone: git pull
 revpoll install-hook                  # with --agent NAME for each agent you use
@@ -128,6 +133,8 @@ revpoll uninstall-hook                # once per agent: --agent codex, --agent c
 uv tool uninstall revpoll             # or: pipx uninstall revpoll / python3 -m pip uninstall revpoll
 rm ~/.claude/skills/roborev-dual-review/SKILL.md ~/.claude/skills/revpoll-compare-report/SKILL.md
 # then remove those two folders if nothing else (such as a SKILL.md.*.bak) is left in them;
+# if you linked them to a clone, remove the links (rm ~/.claude/skills/<name>), not the files;
+# with --skills-dir, use that folder instead of ~/.claude/skills;
 # ~/.revpoll holds the ledger and settings; delete it only if you want them gone
 ```
 

@@ -53,7 +53,7 @@ class InstallScriptTests(unittest.TestCase):
     def run_script(self, *args, extra_path=(), env=None):
         path = ":".join([*map(str, extra_path), str(self.tools), "/usr/bin", "/bin"])
         full_env = {"HOME": str(self.home), "PATH": path, "LOG": str(self.log), "FAKE_BIN": str(self.fake_bin),
-                    "REVPOLL_SOURCE": f"file://{ROOT}", "REVPOLL_RAW": f"file://{ROOT}"}
+                    "REVPOLL_SOURCE": ROOT.as_uri(), "REVPOLL_RAW": ROOT.as_uri()}
         full_env.update(env or {})
         return subprocess.run(["sh", str(SCRIPT), *args], capture_output=True, text=True, env=full_env, timeout=60)
 
@@ -143,7 +143,7 @@ class InstallScriptTests(unittest.TestCase):
         self.assertEqual(self.log_lines(), [])
 
     def test_a_failed_skill_download_stops_and_leaves_no_temp_file(self):
-        done = self.run_script("--no-hook", env={"REVPOLL_RAW": f"file://{self.dir}/nowhere"})
+        done = self.run_script("--no-hook", env={"REVPOLL_RAW": (self.dir / "nowhere").as_uri()})
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("could not download", done.stderr)
         self.assertEqual(list(self.skill(SKILLS[0]).glob(".SKILL.md.*")), [])
