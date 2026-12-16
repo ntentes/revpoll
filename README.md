@@ -1,5 +1,7 @@
 # revpoll
 
+[![tests](https://github.com/ntentes/revpoll/actions/workflows/tests.yml/badge.svg)](https://github.com/ntentes/revpoll/actions/workflows/tests.yml)
+
 A scoreboard for [roborev](https://roborev.io) reviewers. It records what your
 coding agent decided about each review finding, and reports which reviewer
 models produce findings that were actually worth acting on.
@@ -424,3 +426,7 @@ Tests run against sanitised roborev output in `tests/fixtures/` and need no
 roborev daemon. See `tests/fixtures/README.md` for how each was captured.
 
 Design notes: `docs/superpowers/specs/`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
